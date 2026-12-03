@@ -15,6 +15,39 @@ const SB_SERVICE_KEY = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
 // and every insert would 500, dropping inbound emails. Override only if needed.
 const DB_SCHEMA = Deno.env.get("DB_SCHEMA") || "disciplan";
 
+// ── Claude model resolution ──
+// Anthropic retires dated model ids, and a hardcoded id 404s every AI call
+// once that happens. Resolve the newest model in each family from the Models
+// API instead. ANTHROPIC_SONNET_MODEL / ANTHROPIC_HAIKU_MODEL secrets pin a
+// specific id; the fallbacks are used only if the Models API is unreachable.
+type ModelFamily = "sonnet" | "haiku";
+const MODEL_FALLBACK: Record<ModelFamily, string> = { sonnet: "claude-sonnet-4-6", haiku: "claude-haiku-4-5" };
+const MODEL_CACHE_TTL_MS = 6 * 60 * 60 * 1000;
+const modelCache: Partial<Record<ModelFamily, { id: string; at: number }>> = {};
+
+async function latestModel(family: ModelFamily): Promise<string> {
+  const pinned = Deno.env.get(`ANTHROPIC_${family.toUpperCase()}_MODEL`);
+  if (pinned) return pinned;
+  const hit = modelCache[family];
+  if (hit && Date.now() - hit.at < MODEL_CACHE_TTL_MS) return hit.id;
+  try {
+    const res = await fetch("https://api.anthropic.com/v1/models?limit=1000", {
+      headers: { "x-api-key": ANTHROPIC_KEY || "", "anthropic-version": "2023-06-01" },
+    });
+    if (!res.ok) throw new Error(`http_${res.status}`);
+    const { data } = await res.json() as { data?: { id: string; created_at: string }[] };
+    const newest = (data || [])
+      .filter(m => m.id.startsWith(`claude-${family}-`))
+      .sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at))[0];
+    if (!newest) throw new Error(`no claude-${family} models listed`);
+    modelCache[family] = { id: newest.id, at: Date.now() };
+    return newest.id;
+  } catch (e) {
+    console.error(`Model lookup failed for ${family}, using ${MODEL_FALLBACK[family]}: ${(e as Error).message}`);
+    return MODEL_FALLBACK[family];
+  }
+}
+
 // ── Truncation limits (prevent oversized rows) ──
 const MAX_TEXT_BODY = 10_000;
 const MAX_HTML_BODY = 50_000;
@@ -817,7 +850,7 @@ ${candidateBlock}`;
         "Content-Type": "application/json",
       },
       body: JSON.stringify({
-        model: "claude-sonnet-4-5-20250929",
+        model: await latestModel("sonnet"),
         max_tokens: 1200,
         system: [{ type: "text", text: REVIEW_SYSTEM, cache_control: { type: "ephemeral" } }],
         messages: [{ role: "user", content: user }],
@@ -1029,7 +1062,7 @@ async function aiCategorize(
         "Content-Type": "application/json",
       },
       body: JSON.stringify({
-        model: "claude-sonnet-4-5-20250929",
+        model: await latestModel("sonnet"),
         max_tokens: 1000,
         messages: [{ role: "user", content: prompt }],
       }),
@@ -1139,7 +1172,7 @@ Notes:
         "Content-Type": "application/json",
       },
       body: JSON.stringify({
-        model: "claude-sonnet-4-5-20250929",
+        model: await latestModel("sonnet"),
         max_tokens: 500,
         messages: [{ role: "user", content: prompt }],
       }),
@@ -1569,7 +1602,7 @@ Deno.serve(async (req: Request): Promise<Response> => {
                 "Content-Type": "application/json",
               },
               body: JSON.stringify({
-                model: "claude-haiku-4-5-20251001",
+                model: await latestModel("haiku"),
                 max_tokens: 300,
                 messages: [{
                   role: "user",
