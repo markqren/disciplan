@@ -48,6 +48,11 @@ async function latestModel(family: ModelFamily): Promise<string> {
   }
 }
 
+// Newer models can return non-text blocks (e.g. thinking) before the answer.
+function replyText(data: { content?: { type: string; text?: string }[] }): string {
+  return (data.content || []).find(b => b.type === "text")?.text || "";
+}
+
 // ── Truncation limits (prevent oversized rows) ──
 const MAX_TEXT_BODY = 10_000;
 const MAX_HTML_BODY = 50_000;
@@ -305,6 +310,9 @@ function parseVenmoEmail({ subject: rawSubject, text, forwardingNote }: { from: 
   // Strip "Fwd: " prefix from forwarded emails
   const subject = rawSubject.replace(/^Fwd:\s*/i, "").trim();
   const isPaid = subject.includes("You paid");
+  // "X requests $Y" is recorded as money out to X, same as "You paid X".
+  const isRequest = /^(?:Reminder:\s*)?(.+?) requests \$([0-9,.]+)/.test(subject);
+  const isOutgoing = isPaid || isRequest;
   // "X paid your $Y" (request fulfilled) — not "paid $Y to your Venmo account"
   const isPaidRequest = /paid your \$/.test(subject);
   const isPaidToAccount = /paid \$[\d,.]+ to your Venmo account/i.test(subject);
@@ -318,6 +326,9 @@ function parseVenmoEmail({ subject: rawSubject, text, forwardingNote }: { from: 
     if (m) { counterparty = m[1]; amount = parseFloat(m[2].replace(/,/g, "")); }
   } else if (isPaidRequest) {
     const m = subject.match(/(.+?) paid your \$([0-9,.]+)/);
+    if (m) { counterparty = m[1]; amount = parseFloat(m[2].replace(/,/g, "")); }
+  } else if (isRequest) {
+    const m = subject.match(/^(?:Reminder:\s*)?(.+?) requests \$([0-9,.]+)/);
     if (m) { counterparty = m[1]; amount = parseFloat(m[2].replace(/,/g, "")); }
   } else if (isReceived) {
     const m1 = subject.match(/received \$([0-9,.]+) from (.+)/);
@@ -387,8 +398,8 @@ function parseVenmoEmail({ subject: rawSubject, text, forwardingNote }: { from: 
     if (idMatch) txnId = idMatch[1];
   }
 
-  const direction = isPaid ? "paid" : "received";
-  const amountUsd = isPaid ? amount : -amount;
+  const direction = isOutgoing ? "paid" : "received";
+  const amountUsd = isOutgoing ? amount : -amount;
 
   const titleCase = (s: string) => s.replace(/\b\w/g, c => c.toUpperCase());
   let description: string;
@@ -402,7 +413,7 @@ function parseVenmoEmail({ subject: rawSubject, text, forwardingNote }: { from: 
     .trim();
   const displayNote = noteForDisplay ? titleCase(noteForDisplay) : "";
 
-  if (isPaid) {
+  if (isOutgoing) {
     if (fwdCat) {
       const catLabel = fwdCat.charAt(0).toUpperCase() + fwdCat.slice(1);
       description = displayNote
@@ -427,7 +438,7 @@ function parseVenmoEmail({ subject: rawSubject, text, forwardingNote }: { from: 
     // Reimbursements use the forwarding note category (not "income")
   }
 
-  let categoryId: string | null = isPaid ? null : (fwdCat || null);
+  let categoryId: string | null = isOutgoing ? null : (fwdCat || null);
   let tag: string | undefined;
   let paymentType = "Venmo";
 
@@ -862,10 +873,13 @@ ${candidateBlock}`;
       return { is_transaction: false, review_error: `http_${response.status} ${errBody.slice(0, 300)}` } as AIResult;
     }
     const data = await response.json();
-    const text = data.content?.[0]?.text || "";
+    const text = replyText(data);
     const start = text.indexOf("{");
     const end = text.lastIndexOf("}");
-    if (start < 0 || end <= start) return { is_transaction: false, review_error: "no_json", review_raw: text.slice(0, 500) } as AIResult;
+    if (start < 0 || end <= start) {
+      const blocks = (data.content || []).map((b: { type: string }) => b.type).join(",");
+      return { is_transaction: false, review_error: `no_json model=${data.model} stop=${data.stop_reason} blocks=${blocks}`, review_raw: text.slice(0, 500) } as AIResult;
+    }
     let raw: Record<string, unknown>;
     try {
       raw = JSON.parse(text.slice(start, end + 1));
@@ -1074,7 +1088,7 @@ async function aiCategorize(
     }
 
     const data = await response.json();
-    const text = data.content?.[0]?.text;
+    const text = replyText(data);
     if (!text) return null;
 
     const jsonMatch = text.match(/\{[\s\S]*\}/);
@@ -1184,7 +1198,7 @@ Notes:
     }
 
     const data = await response.json();
-    const text = data.content?.[0]?.text;
+    const text = replyText(data);
     if (!text) return null;
 
     const jsonMatch = text.match(/\{[\s\S]*\}/);
@@ -1624,7 +1638,7 @@ Reply with the lesson OR "NONE" — nothing else.`,
 
             if (distillRes.ok) {
               const distillData = await distillRes.json();
-              const lesson = (distillData.content?.[0]?.text || "").trim().replace(/^[-*]\s*/, "");
+              const lesson = replyText(distillData).trim().replace(/^[-*]\s*/, "");
               const isNone = !lesson || /^none\b/i.test(lesson);
               const lessonBanned = PRINCIPLES_BANNED_PREFIXES.some((re) => re.test(lesson));
 
