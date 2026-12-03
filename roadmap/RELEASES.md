@@ -11,6 +11,13 @@
 
 ### v3.1 — Nov 22, 2026
 
+#### v3.1.5
+<sub>Email imports keep working when Anthropic retires a model</sub>
+
+##### Fixes
+- **Email imports use the newest Claude model** — Anthropic retired `claude-sonnet-4-5-20250929` on Nov 30, so every AI call in `inbound-email` returned 404 and forwarded Venmo emails fell back to the plain parser (wrong description, Other category, no tag). The function now looks up the newest `claude-sonnet-*` (and `claude-haiku-*` for newsletter feedback) from Anthropic's model list and caches it for 6 hours. Secrets `ANTHROPIC_SONNET_MODEL` / `ANTHROPIC_HAIKU_MODEL` pin an exact id, and `claude-sonnet-4-6` / `claude-haiku-4-5` are the fallback if the list can't be reached. (~2,500 tokens)
+- **PayPal Rakuten payouts** — A PayPal deposit that names Rakuten, or an inbound PayPal transfer, posts the checking credit and a matching Rakuten debit, so the payout reduces the Rakuten balance. PayPal purchases stay expenses. (~3,000 tokens)
+
 #### v3.1.4
 <sub>A financial import row can name the account the money moves to</sub>
 
