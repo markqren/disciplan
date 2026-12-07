@@ -467,7 +467,6 @@ function renderEntry(el,opts){
   let psSkippedPages=[];
 
   const psFileInp=h("input",{class:"inp",type:"file",accept:".pdf,.xlsx"});
-  const psDateInp=h("input",{class:"inp",type:"date",value:today()});
   const psStatus=h("div",{style:{fontSize:"12px",color:"rgba(255,255,255,0.4)",margin:"10px 0"},class:"hidden"});
   const psReview=h("div");
   let psReviewBaseline=null;
@@ -514,8 +513,7 @@ function renderEntry(el,opts){
 
       psStatus.textContent=`Found ${pages.length} payslip pages (${active.length} active, ${psSkippedPages.length} skipped)${aiNote}...`;
 
-      const enteredDate=psDateInp.value||today();
-      const txns=generatePayslipTransactions(pages,enteredDate);
+      const txns=generatePayslipTransactions(pages);
 
       txns.forEach(c=>{
         c._status="pending";
@@ -530,9 +528,7 @@ function renderEntry(el,opts){
       });
 
       psStatus.textContent="Checking for duplicates...";
-      const ptGroups={};
-      for(const c of txns){const pt=c.payment_type;if(!ptGroups[pt])ptGroups[pt]=[];ptGroups[pt].push(c)}
-      for(const[pt,group] of Object.entries(ptGroups)){await findDuplicates(group,pt)}
+      await findPayslipDuplicates(txns);
 
       const dupes=txns.filter(c=>c._isDuplicate).length;
       psStatus.textContent=`${txns.length} transactions generated \u00b7 ${dupes} duplicates${aiNote}`;
@@ -547,7 +543,7 @@ function renderEntry(el,opts){
     psBtn.disabled=false;psBtn.textContent="Import";
   }},"Import");
 
-  psBody.append(row(field("Payslip (PDF or XLSX)",psFileInp),field("Entered Date",psDateInp)));
+  psBody.append(field("Payslip (PDF or XLSX)",psFileInp));
   psBody.append(psBtn);
   psBody.append(psStatus);
   psBody.append(psReview);

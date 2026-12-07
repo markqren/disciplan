@@ -359,52 +359,55 @@ async function payslipAIFallback(rulePages,texts){
   return{pages:[...good,...added,...stillBad],aiCount:added.length,unknown,usage};
 }
 
-function generatePayslipTransactions(pages,enteredDate){
+// Rows are dated on the pay date (when the deposit lands), so the account
+// balance moves on the same day as the bank's.
+function generatePayslipTransactions(pages){
   const txns=[];
   for(const p of pages){
     if(p.isSkip)continue;
     const ss=p.payPeriodBegin,se=p.payPeriodEnd;
+    const payDate=p.checkDate||se;
     if(p.company==="Pronto"){
       const cfg=PAYSLIP_PROFILES.pronto;
       const grp=`${fmtD(ss)} \u2013 ${fmtD(se)} (Pronto)`;
       // Medical = total employee deductions minus the 401K lines (split out below).
       const medical=Math.round((p.preTaxTotal-p.preTax401k-p.deferral401k)*100)/100;
-      txns.push({date:enteredDate,service_start:ss,service_end:se,
+      txns.push({date:payDate,service_start:ss,service_end:se,
         description:"Pronto Income",category_id:"income",
         amount_usd:-p.earningsTotal,payment_type:cfg.bank,
         _group:grp,_source:"salary",_pageData:p});
-      txns.push({date:enteredDate,service_start:ss,service_end:se,
+      txns.push({date:payDate,service_start:ss,service_end:se,
         description:"Income Taxes and Social Security",category_id:"income",
         amount_usd:p.employeeTaxTotal,payment_type:cfg.bank,
         _group:grp,_source:"tax",_pageData:p});
       if(medical>0.005){
-        txns.push({date:enteredDate,service_start:ss,service_end:se,
+        txns.push({date:payDate,service_start:ss,service_end:se,
           description:"Medical Insurance Benefits",category_id:"health",
           amount_usd:medical,payment_type:cfg.bank,
           _group:grp,_source:"benefits",_pageData:p});
       }
       if(p.preTax401k>0){
-        txns.push({date:enteredDate,service_start:ss,service_end:se,
+        txns.push({date:payDate,service_start:ss,service_end:se,
           description:"Pre-tax 401K",category_id:"financial",
           amount_usd:p.preTax401k,payment_type:cfg.bank,
           _group:grp,_source:"pretax_401k_out",_pageData:p});
-        txns.push({date:enteredDate,service_start:ss,service_end:se,
+        txns.push({date:payDate,service_start:ss,service_end:se,
           description:"Fidelity Deposited Pre-tax 401K",category_id:"financial",
           amount_usd:-p.preTax401k,payment_type:cfg.k401Account,
           _group:grp,_source:"pretax_401k_in",_pageData:p});
       }
       if(p.deferral401k>0){
-        txns.push({date:enteredDate,service_start:ss,service_end:se,
+        txns.push({date:payDate,service_start:ss,service_end:se,
           description:"401K (Roth)",category_id:"financial",
           amount_usd:p.deferral401k,payment_type:cfg.bank,
           _group:grp,_source:"401k_out",_pageData:p});
-        txns.push({date:enteredDate,service_start:ss,service_end:se,
+        txns.push({date:payDate,service_start:ss,service_end:se,
           description:"Fidelity Deposited 401K (Roth)",category_id:"financial",
           amount_usd:-p.deferral401k,payment_type:cfg.k401Account,
           _group:grp,_source:"401k_in",_pageData:p});
       }
       if(p.match401k>0){
-        txns.push({date:enteredDate,service_start:ss,service_end:se,
+        txns.push({date:payDate,service_start:ss,service_end:se,
           description:"401K Match",category_id:"income",
           amount_usd:-p.match401k,payment_type:cfg.k401Account,
           _group:grp,_source:"401k_match",_pageData:p});
@@ -413,11 +416,11 @@ function generatePayslipTransactions(pages,enteredDate){
       const vp=getQuarterlyVestingPeriod(ss);
       const q=Math.ceil((new Date(ss+"T00:00:00").getMonth()+1)/3);
       const y=new Date(ss+"T00:00:00").getFullYear();
-      txns.push({date:enteredDate,service_start:vp.start,service_end:vp.end,
+      txns.push({date:payDate,service_start:vp.start,service_end:vp.end,
         description:`Pinterest Stock Units Vested (Q${q} ${y})`,category_id:"income",
         amount_usd:-p.earningsTotal,payment_type:"Charles Schwab",
         _group:`${fmtD(ss)} \u2013 ${fmtD(se)} (RSU Vesting)`,_source:"rsu",_pageData:p});
-      txns.push({date:enteredDate,service_start:vp.start,service_end:vp.end,
+      txns.push({date:payDate,service_start:vp.start,service_end:vp.end,
         description:"Income Taxes and Social Security",category_id:"income",
         amount_usd:p.employeeTaxTotal,payment_type:"Charles Schwab",
         _group:`${fmtD(ss)} \u2013 ${fmtD(se)} (RSU Vesting)`,_source:"rsu_tax",_pageData:p});
@@ -426,57 +429,57 @@ function generatePayslipTransactions(pages,enteredDate){
       // Medical = preTaxTotal minus pre-tax 401K and FSA (which are separate line items) + non-401K post-tax deductions
       const medical=Math.round((p.preTaxTotal-p.preTax401k-p.fsa+postTaxNon401k)*100)/100;
       const grp=`${fmtD(ss)} \u2013 ${fmtD(se)} (Regular)`;
-      txns.push({date:enteredDate,service_start:ss,service_end:se,
+      txns.push({date:payDate,service_start:ss,service_end:se,
         description:"Pinterest Income",category_id:"income",
         amount_usd:-p.earningsTotal,payment_type:"Chase Chequing",
         _group:grp,_source:"salary",_pageData:p});
-      txns.push({date:enteredDate,service_start:ss,service_end:se,
+      txns.push({date:payDate,service_start:ss,service_end:se,
         description:"Income Taxes and Social Security",category_id:"income",
         amount_usd:p.employeeTaxTotal,payment_type:"Chase Chequing",
         _group:grp,_source:"tax",_pageData:p});
-      txns.push({date:enteredDate,service_start:ss,service_end:se,
+      txns.push({date:payDate,service_start:ss,service_end:se,
         description:"Medical Insurance Benefits",category_id:"health",
         amount_usd:medical,payment_type:"Chase Chequing",
         _group:grp,_source:"benefits",_pageData:p});
       if(p.preTax401k>0){
-        txns.push({date:enteredDate,service_start:ss,service_end:se,
+        txns.push({date:payDate,service_start:ss,service_end:se,
           description:"Pre-tax 401K",category_id:"financial",
           amount_usd:p.preTax401k,payment_type:"Chase Chequing",
           _group:grp,_source:"pretax_401k_out",_pageData:p});
-        txns.push({date:enteredDate,service_start:ss,service_end:se,
+        txns.push({date:payDate,service_start:ss,service_end:se,
           description:"Vanguard Deposited Pre-tax 401K",category_id:"financial",
           amount_usd:-p.preTax401k,payment_type:"Vanguard",
           _group:grp,_source:"pretax_401k_in",_pageData:p});
       }
       if(p.deferral401k>0){
-        txns.push({date:enteredDate,service_start:ss,service_end:se,
+        txns.push({date:payDate,service_start:ss,service_end:se,
           description:"401K (Post-tax)",category_id:"financial",
           amount_usd:p.deferral401k,payment_type:"Chase Chequing",
           _group:grp,_source:"401k_out",_pageData:p});
-        txns.push({date:enteredDate,service_start:ss,service_end:se,
+        txns.push({date:payDate,service_start:ss,service_end:se,
           description:"Vanguard Deposited 401K (Post-tax)",category_id:"financial",
           amount_usd:-p.deferral401k,payment_type:"Vanguard",
           _group:grp,_source:"401k_in",_pageData:p});
       }
       if(p.fsa>0){
-        txns.push({date:enteredDate,service_start:ss,service_end:se,
+        txns.push({date:payDate,service_start:ss,service_end:se,
           description:"FSA Deposit",category_id:"financial",
           amount_usd:p.fsa,payment_type:"Chase Chequing",
           _group:grp,_source:"fsa_out",_pageData:p});
-        txns.push({date:enteredDate,service_start:ss,service_end:se,
+        txns.push({date:payDate,service_start:ss,service_end:se,
           description:"FSA Deposited",category_id:"financial",
           amount_usd:-p.fsa,payment_type:"Transfer",credit:"FSA 2026",
           _group:grp,_source:"fsa_in",_pageData:p});
       }
       if(p.match401k>0){
-        txns.push({date:enteredDate,service_start:ss,service_end:se,
+        txns.push({date:payDate,service_start:ss,service_end:se,
           description:"401K Match",category_id:"income",
           amount_usd:-p.match401k,payment_type:"Vanguard",
           _group:grp,_source:"401k_match",_pageData:p});
       }
       if(p.connectivityReimb>0){
         // Standalone group — linked to the Astound internet bill, not merged into the payroll group
-        txns.push({date:enteredDate,service_start:ss,service_end:se,
+        txns.push({date:payDate,service_start:ss,service_end:se,
           description:"Connectivity Reimbursement Fund",category_id:"utilities",
           amount_usd:-p.connectivityReimb,payment_type:"Chase Chequing",
           _group:`Connectivity Reimb – ${ss.slice(0,7)}`,_source:"connectivity_reimb",_pageData:p});

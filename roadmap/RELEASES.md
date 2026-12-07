@@ -9,6 +9,19 @@
 
 ## 🚀 Releases
 
+### v3.2 — Dec 7, 2026
+
+#### v3.2.0
+<sub>Imports save again, payslips post on the pay date, and the bank feed is planned</sub>
+
+##### Fixes
+- **Statement imports finish saving** — The last release called an undefined `writeOwnerQS`, so Save Approved inserted rows and then stopped before the Astound internet-credit link and the steps after it. `writeOwnerQS` in `js/config.js` builds the owner and household filter for the books being imported into. (~1,000 tokens)
+- **Payslip rows use the pay date** — Payslip transactions are dated on the stub's check date (or the period end when none is printed) instead of a hand-entered date, so the checking balance moves on the same day as the bank's. The Entered Date field is gone. Re-imported stubs are caught as duplicates by account, description, pay period and amount (`findPayslipDuplicates`), since older rows carry the import day as their date. (~3,000 tokens)
+
+##### Infra
+- **Migration history backfill (INF-08)** — Four migrations that were applied to the live database without a repo file are now committed. The repo and live history list the same 51 versions. (~1,500 tokens)
+- **Bank feed spec (FEA-129)** — `references/FEA-129-bank-feed-spec.md` plans Plaid transactions synced by Claude into a staging table and imported through the existing statement review, plus bank-vs-ledger reconciliation. Roadmap rows FEA-129A–E added; Shilpa's emailed-sync route is FEA-129E. (~6,000 tokens)
+
 ### v3.1 — Nov 22, 2026
 
 #### v3.1.5

@@ -143,6 +143,13 @@ function writeOwner(){
   const o = scopeOwner();
   return (o != null && canWriteOwner(o)) ? o : currentOwner;
 }
+// Query-string scope for the books an import writes to (see writeOwner).
+function writeOwnerQS(){
+  const o = writeOwner();
+  let qs = currentHousehold != null ? `&household_id=eq.${currentHousehold}` : "";
+  if(o != null) qs += `&owner=eq.${encodeURIComponent(o)}`;
+  return qs;
+}
 
 // RPC dispatcher: Combined → original RPC (untouched, guaranteed-correct);
 // single-person → the *_scoped variant with owner/household params.
