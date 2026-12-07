@@ -1022,6 +1022,8 @@ async function commitImport(candidates){
   }
   await commitElectedCashback(valid,inserted);
   valid.forEach(c=>c._status="committed");
+  // A newly imported purchase may be the parent of cashback that arrived first.
+  if(valid.some(c=>c.amount_usd>0))setTimeout(()=>scanForReimbursementLinks().catch(e=>console.error("Post-import link scan:",e)),1500);
   const checklistCandidate=valid.find(c=>c._monthlyChecklistTask&&c._monthlyChecklistOwner);
   if(checklistCandidate&&typeof completeMonthlyChecklistFromImport==="function"){
     await completeMonthlyChecklistFromImport(checklistCandidate._monthlyChecklistTask,checklistCandidate._monthlyChecklistOwner);
@@ -1157,6 +1159,8 @@ function renderEmailReviewTable(container,candidates){
     const descSub=h("div",{style:{fontSize:"10px",color:c._linkToTransactionId?"rgba(74,111,165,0.85)":"rgba(255,255,255,0.25)",overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap"}});
     if(c._linkToTransactionId&&c._linkDisplay){
       descSub.textContent=`\u2192 ${c._linkDisplay.description||"transaction"} ${fmtF(c._linkDisplay.amount_usd)}${c._linkDisplay.date?" \u00b7 "+fmtD(c._linkDisplay.date):""}${c._linkConfidence?" \u00b7 "+c._linkConfidence+" match":""}`;
+    }else if(c._parsedData?.type==="cashback_earned"&&!c._skipReason){
+      descSub.textContent="No purchase yet \u00b7 you'll be asked to link it when the purchase is imported";
     }else{
       descSub.textContent=c._skipReason||c._emailSubject||"";
     }

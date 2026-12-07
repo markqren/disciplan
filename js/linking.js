@@ -206,15 +206,43 @@ async function linkRakutenCashback(rakutenCandidates,allValid,createdTxns){
   }
 }
 
+// Rakuten cashback often lands before its purchase is imported, so it saves
+// unlinked. An unlinked Rakuten credit is the "waiting for parent" marker:
+// each scan looks for the purchase again and proposes the link for confirmation.
+async function findCashbackLinks(){
+  const cutoff=new Date(Date.now()-90*864e5).toISOString().slice(0,10);
+  const orphans=await sb(
+    `transactions?payment_type=eq.Rakuten&amount_usd=lt.0&transaction_group_id=is.null`+
+    `&description=ilike.Rakuten*&date=gte.${cutoff}&order=date.desc&limit=50`+
+    `&select=id,date,description,amount_usd,category_id,tag`+ownerQS()
+  );
+  const links=[];const used=new Set();
+  for(const cb of orphans||[]){
+    try{
+      const parent=await findRakutenParentMatch(cb.description,0,cb.date);
+      if(!parent||used.has(parent.id)||/rakuten/i.test(parent.payment_type||"")||/^rakuten\b/i.test(parent.description||""))continue;
+      if(isLinkRejected(cb.id,parent.id))continue;
+      used.add(parent.id);
+      links.push({reimbursement:cb,expense:parent,score:parent._matchScore,kind:"cashback"});
+    }catch(e){console.warn("Cashback parent lookup failed:",e)}
+  }
+  return links;
+}
+
 async function scanForReimbursementLinks(){
   try{
+    let cashbackLinks=[];
+    try{cashbackLinks=await findCashbackLinks()}catch(e){console.error("Cashback link scan error:",e)}
     const cutoff=new Date(Date.now()-90*864e5).toISOString().slice(0,10);
     const reimbursements=await sb(
       `transactions?payment_type=eq.Venmo&amount_usd=lt.0`+
       `&transaction_group_id=is.null&date=gte.${cutoff}`+
       `&select=id,date,description,amount_usd,category_id,tag`
     );
-    if(!reimbursements.length)return;
+    if(!reimbursements.length){
+      if(cashbackLinks.length)showLinkConfirmModal(cashbackLinks);
+      return;
+    }
     const expandedCutoff=new Date(Date.now()-120*864e5).toISOString().slice(0,10);
     const expenses=await sb(
       `transactions?amount_usd=gt.0&transaction_group_id=is.null`+
@@ -259,7 +287,7 @@ async function scanForReimbursementLinks(){
       }
     }
     // Filter out previously rejected pairs
-    const filtered=links.filter(l=>!isLinkRejected(l.reimbursement.id,l.expense.id));
+    const filtered=links.filter(l=>!isLinkRejected(l.reimbursement.id,l.expense.id)).concat(cashbackLinks);
     if(filtered.length>0)showLinkConfirmModal(filtered);
   }catch(e){console.error("Link scan error:",e)}
 }
@@ -298,11 +326,15 @@ async function applyReimbursementLinks(links){
     const reimbSD=daysInclusive(expSS,expSE);
     const reimbDC=link.reimbursement.amount_usd/reimbSD;
     const groupId=link.expense.transaction_group_id||Math.min(link.expense.id,link.reimbursement.id);
+    // Cashback keeps its own earned date (the rewards ledger uses it) and takes
+    // the purchase's category, like a cashback linked at import.
+    const cashback=link.kind==="cashback";
     await sb(`transactions?id=eq.${link.reimbursement.id}`,{method:"PATCH",headers:{"Prefer":"return=representation"},body:JSON.stringify({
       transaction_group_id:groupId,
-      date:expDate,service_start:expSS,service_end:expSE,
+      ...(cashback?{}:{date:expDate}),
+      service_start:expSS,service_end:expSE,
       service_days:reimbSD,daily_cost:reimbDC,
-      ...(link.reimbursement.category_id==="other"?{category_id:link.expense.category_id}:{})
+      ...((cashback||link.reimbursement.category_id==="other")&&link.expense.category_id?{category_id:link.expense.category_id}:{})
     })});
     if(!link.expense.transaction_group_id){
       await sb(`transactions?id=eq.${link.expense.id}`,{method:"PATCH",headers:{"Prefer":"return=representation"},body:JSON.stringify({transaction_group_id:groupId})});
