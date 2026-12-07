@@ -11,6 +11,13 @@
 
 ### v3.2 — Dec 7, 2026
 
+#### v3.2.1
+<sub>One forwarded email can become several pending imports</sub>
+
+##### Fixes
+- **Multi-store Rakuten emails split into one row per store** — The email AI review used to propose exactly one ledger row, so a Rakuten notice for PetSmart and LEGO came in as a single "Rakuten - Petsmart, Lego" row for the total. The review now decides how many rows an email holds (one per itemized purchase, order or cashback, never the total) and each row gets its own amount, order number and link. Single-transaction emails come through as before. (~9,000 tokens)
+- **The AI sees the whole forwarded email** — Forwarded Rakuten text is mostly tracking links, and the review only read the first 3,500 characters, so the second store never reached the model. Links are stripped before the body is trimmed. (~1,500 tokens)
+
 #### v3.2.0
 <sub>Imports save again, payslips post on the pay date, and the bank feed is planned</sub>
 
