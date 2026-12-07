@@ -804,7 +804,10 @@ interface ProposedLink {
   reason: string;
 }
 
-const REVIEW_SYSTEM = `You review a forwarded personal-finance email and propose ONE ledger action for Disciplan.
+type ReviewItem = AIResult & { proposed_link?: ProposedLink; kind?: string; order_id?: string };
+
+const REVIEW_SYSTEM = `You review a forwarded personal-finance email and propose the ledger rows it describes for Disciplan.
+Decide how many rows the email holds. Most emails are one row. Return one row per separate amount the email itemizes as its own purchase, order, or cashback: a Rakuten email listing two stores with their own order numbers is two rows. Never add a row for a total or subtotal that sums other rows. Several items paid as one charge stay one row. The user's forwarding note can name or split the items (e.g. "Petsmart for $7.66. Lego for 3.97"); follow it, matching names to rows by amount.
 Deterministic parsers often miss fields when the email layout changes. Do not refuse just because a field is missing or a parser returned nothing — infer the transaction from the subject, body, and the user's forwarding note.
 Money leaving the user's accounts is a positive amount_usd (expense). Money coming in (reimbursement, refund, cashback, income) is a negative amount_usd.
 A reimbursement, Splitwise settlement, or "X paid you" should link to the existing expense it pays back. Match on merchant, person, or memo. Amounts often differ because a reimbursement is only one person's share of a larger bill — still link it. A matching merchant name beats an exact dollar amount. Do not link to a different merchant just because the dollars and the payment app match. Prefer the original card or cash charge over a Splitwise row when both describe the same meal. Only return a link_transaction_id from the candidate list. Omit the key when nothing in the list is the same purchase.
@@ -812,10 +815,10 @@ A Venmo memo that is only "JX" means Jiangxi Bistro ("JX Bistro") for this user.
 Categories: entertainment, food, groceries, restaurant, home, rent, furniture, health, personal, clothes, tech, transportation, utilities, financial, other, income.
 Reimbursements keep the parent expense's category when you link; otherwise use the forwarding note. Descriptions: "Reimbursed - {what} - {FirstName}" for money in from a person, "Venmo - {Person}" for money out, "Rakuten - {Store}" for cashback (category income, payment_type Rakuten).
 Service period only when the note or email clearly spreads the cost (a month, a year, explicit dates). Omit service_period otherwise.
-If the email is not a financial transaction, return {"is_transaction": false}.
+If the email is not a financial transaction, return {"is_transaction": false, "transactions": []}.
 Return ONLY JSON:
-{"is_transaction":true,"kind":"expense|reimbursement|cashback|income|transfer","date":"YYYY-MM-DD","description":"...","amount_usd":0,"category_id":"...","payment_type":"...","confidence":"high|medium|low","tag":null,"link_transaction_id":null,"link_confidence":"high|medium|low","link_reason":"...","service_period":{"start":"YYYY-MM-DD","end":"YYYY-MM-DD","description":"..."},"is_subscription":false}
-Omit link_transaction_id, link_reason, and service_period when not applicable.`;
+{"is_transaction":true,"transactions":[{"kind":"expense|reimbursement|cashback|income|transfer","date":"YYYY-MM-DD","description":"...","amount_usd":0,"category_id":"...","payment_type":"...","confidence":"high|medium|low","tag":null,"order_id":null,"link_transaction_id":null,"link_confidence":"high|medium|low","link_reason":"...","service_period":{"start":"YYYY-MM-DD","end":"YYYY-MM-DD","description":"..."},"is_subscription":false}]}
+Each row links on its own: give each its own link_transaction_id, or omit it. order_id is the order or reference number printed for that row, when there is one. Omit link_transaction_id, link_reason, and service_period when not applicable.`;
 
 async function aiReviewEmail(
   supabase: ReturnType<typeof createClient>,
@@ -825,7 +828,7 @@ async function aiReviewEmail(
   fromAddr: string,
   textBody: string,
   forwardingNote: ForwardingNote | null,
-): Promise<(AIResult & { proposed_link?: ProposedLink; kind?: string }) | null> {
+): Promise<ReviewItem[] | null> {
   if (!ANTHROPIC_KEY) return null;
 
   const hintText = [subject, forwardingNote?.raw || "", parsed?.description || "", String(parsed?.parsed_data?.counterparty || ""), String(parsed?.parsed_data?.note || "")].join(" ");
@@ -847,7 +850,7 @@ ${parsed ? JSON.stringify({
 }) : "(parser did not extract a transaction)"}
 
 EMAIL BODY:
-${(textBody || "").slice(0, 3500)}
+${(textBody || "").replace(/<https?:\/\/[^>\s]*>/g, "").replace(/[ \t]+/g, " ").replace(/(\n[ >]*){3,}/g, "\n\n").slice(0, 6000)}
 
 LEDGER CANDIDATES (link only to one of these ids):
 ${candidateBlock}`;
@@ -862,7 +865,7 @@ ${candidateBlock}`;
       },
       body: JSON.stringify({
         model: await latestModel("sonnet"),
-        max_tokens: 1200,
+        max_tokens: 2000,
         system: [{ type: "text", text: REVIEW_SYSTEM, cache_control: { type: "ephemeral" } }],
         messages: [{ role: "user", content: user }],
       }),
@@ -870,7 +873,7 @@ ${candidateBlock}`;
     if (!response.ok) {
       const errBody = await response.text();
       console.error(`AI review error: ${response.status} ${errBody.slice(0, 300)}`);
-      return { is_transaction: false, review_error: `http_${response.status} ${errBody.slice(0, 300)}` } as AIResult;
+      return [{ is_transaction: false, review_error: `http_${response.status} ${errBody.slice(0, 300)}` } as AIResult];
     }
     const data = await response.json();
     const text = replyText(data);
@@ -878,82 +881,94 @@ ${candidateBlock}`;
     const end = text.lastIndexOf("}");
     if (start < 0 || end <= start) {
       const blocks = (data.content || []).map((b: { type: string }) => b.type).join(",");
-      return { is_transaction: false, review_error: `no_json model=${data.model} stop=${data.stop_reason} blocks=${blocks}`, review_raw: text.slice(0, 500) } as AIResult;
+      return [{ is_transaction: false, review_error: `no_json model=${data.model} stop=${data.stop_reason} blocks=${blocks}`, review_raw: text.slice(0, 500) } as AIResult];
     }
     let raw: Record<string, unknown>;
     try {
       raw = JSON.parse(text.slice(start, end + 1));
     } catch (e) {
-      return { is_transaction: false, review_error: `bad_json ${(e as Error).message}`, review_raw: text.slice(0, 500) } as AIResult;
+      return [{ is_transaction: false, review_error: `bad_json ${(e as Error).message}`, review_raw: text.slice(0, 500) } as AIResult];
     }
-    if (!raw?.is_transaction) return { is_transaction: false };
+    const rows = (Array.isArray(raw?.transactions) ? raw.transactions : (raw?.is_transaction ? [raw] : []))
+      .filter((r): r is Record<string, unknown> => !!r && typeof r === "object");
+    if (!rows.length) return [{ is_transaction: false }];
 
-    const linkId = Number(raw.link_transaction_id);
-    let match = candidates.find(c => c.id === linkId);
-    // Memo "JX" with no explicit restaurant name: still propose the Jiangxi
-    // card charge, at low confidence, when the model did not pick an id.
-    if (!match && /\bjx\b/i.test(hintText) && !/\bbistro\b/i.test(forwardingNote?.raw || "")) {
-      const card = candidates.filter(c => /jiangxi|bistro/i.test(c.description) && !/splitwise/i.test(c.payment_type || ""));
-      match = card[0];
+    const items: ReviewItem[] = [];
+    for (const row of rows) {
+      const raw = row;
+      // With several rows the note names every merchant, so each row links
+      // on its own description.
+      const rowHint = rows.length > 1 ? String(raw.description || "") : hintText;
+
+      const linkId = Number(raw.link_transaction_id);
+      let match = candidates.find(c => c.id === linkId);
+      // Memo "JX" with no explicit restaurant name: still propose the Jiangxi
+      // card charge, at low confidence, when the model did not pick an id.
+      if (!match && /\bjx\b/i.test(rowHint) && !/\bbistro\b/i.test(forwardingNote?.raw || "")) {
+        const card = candidates.filter(c => /jiangxi|bistro/i.test(c.description) && !/splitwise/i.test(c.payment_type || ""));
+        match = card[0];
+        if (match) {
+          raw.link_confidence = "low";
+          raw.link_reason = "Memo is only JX, inferred as Jiangxi Bistro.";
+        }
+      }
+      const phrases = merchantPhrases(rowHint, counterparty);
+      const named = preferNamedCharge(candidates, phrases, (row.date as string) || parsed?.date || null);
+      if (named) {
+        const picked = match;
+        const modelHasName = !!picked && phrases.some(p => (picked?.description || "").toLowerCase().includes(p));
+        const modelIsSplit = !!picked && /splitwise/i.test(picked?.payment_type || "");
+        const namedIsCard = !/splitwise/i.test(named.payment_type || "");
+        if (!modelHasName || (modelIsSplit && namedIsCard)) {
+          match = named;
+          raw.link_confidence = /splitwise/i.test(named.payment_type || "") ? "medium" : "high";
+          raw.link_reason = modelHasName
+            ? "Same meal. Linked the card charge rather than the Splitwise copy."
+            : "Note names this merchant. Linked that card charge. A same-dollar charge at another merchant was ignored.";
+        }
+      }
+      let proposed_link: ProposedLink | undefined;
       if (match) {
-        raw.link_confidence = "low";
-        raw.link_reason = "Memo is only JX, inferred as Jiangxi Bistro.";
+        proposed_link = {
+          id: match.id,
+          transaction_group_id: match.transaction_group_id,
+          description: match.description,
+          date: match.date,
+          amount_usd: Number(match.amount_usd),
+          category_id: match.category_id,
+          payment_type: match.payment_type,
+          confidence: raw.link_confidence || "medium",
+          reason: String(raw.link_reason || "").slice(0, 240),
+        };
       }
-    }
-    const phrases = merchantPhrases(hintText, counterparty);
-    const named = preferNamedCharge(candidates, phrases, (raw.date as string) || parsed?.date || null);
-    if (named) {
-      const picked = match;
-      const modelHasName = !!picked && phrases.some(p => (picked?.description || "").toLowerCase().includes(p));
-      const modelIsSplit = !!picked && /splitwise/i.test(picked?.payment_type || "");
-      const namedIsCard = !/splitwise/i.test(named.payment_type || "");
-      if (!modelHasName || (modelIsSplit && namedIsCard)) {
-        match = named;
-        raw.link_confidence = /splitwise/i.test(named.payment_type || "") ? "medium" : "high";
-        raw.link_reason = modelHasName
-          ? "Same meal. Linked the card charge rather than the Splitwise copy."
-          : "Note names this merchant. Linked that card charge. A same-dollar charge at another merchant was ignored.";
-      }
-    }
-    let proposed_link: ProposedLink | undefined;
-    if (match) {
-      proposed_link = {
-        id: match.id,
-        transaction_group_id: match.transaction_group_id,
-        description: match.description,
-        date: match.date,
-        amount_usd: Number(match.amount_usd),
-        category_id: match.category_id,
-        payment_type: match.payment_type,
-        confidence: raw.link_confidence || "medium",
-        reason: String(raw.link_reason || "").slice(0, 240),
-      };
-    }
 
-    const amount = typeof raw.amount_usd === "number" ? raw.amount_usd : (parsed?.amount_usd ?? null);
-    const category = (proposed_link && raw.kind === "reimbursement" && match?.category_id)
-      ? match.category_id
-      : raw.category_id;
-    return {
-      is_transaction: true,
-      kind: raw.kind,
-      date: raw.date || parsed?.date || undefined,
-      description: raw.description || parsed?.description,
-      amount_usd: amount ?? undefined,
-      category_id: category,
-      confidence: raw.confidence || "medium",
-      payment_type: raw.payment_type || parsed?.payment_type,
-      tag: raw.tag || undefined,
-      service_period: raw.service_period,
-      is_subscription: !!raw.is_subscription,
-      cat: category,
-      conf: raw.confidence || "medium",
-      desc: raw.description,
-      proposed_link,
-    };
+      const amount = typeof raw.amount_usd === "number" ? raw.amount_usd : (rows.length > 1 ? null : (parsed?.amount_usd ?? null));
+      const category = (proposed_link && raw.kind === "reimbursement" && match?.category_id)
+        ? match.category_id
+        : raw.category_id;
+      items.push({
+        is_transaction: true,
+        kind: raw.kind,
+        date: raw.date || parsed?.date || undefined,
+        description: raw.description || parsed?.description,
+        amount_usd: amount ?? undefined,
+        category_id: category,
+        confidence: raw.confidence || "medium",
+        payment_type: raw.payment_type || parsed?.payment_type,
+        tag: raw.tag || undefined,
+        service_period: raw.service_period,
+        is_subscription: !!raw.is_subscription,
+        cat: category,
+        conf: raw.confidence || "medium",
+        desc: raw.description,
+        proposed_link,
+        order_id: raw.order_id ? String(raw.order_id) : undefined,
+      });
+    }
+    return items;
   } catch (e) {
     console.error("AI review failed:", e);
-    return { is_transaction: false, review_error: (e as Error).message } as AIResult;
+    return [{ is_transaction: false, review_error: (e as Error).message } as AIResult];
   }
 }
 
@@ -1738,22 +1753,26 @@ Reply with the lesson OR "NONE" — nothing else.`,
 
   // 6. LLM reviews the email first. Deterministic parse is a hint. If the
   // review call fails, fall back to the older categorizer.
-  let aiResult: AIResult | null = null;
+  // The review decides how many rows the email holds (e.g. one per store in a
+  // multi-store Rakuten notice).
+  let aiResults: (AIResult | null)[] = [];
   try {
-    aiResult = await aiReviewEmail(supabase, source, parsed, subject || "", fromAddr || "", textBody || htmlToText(htmlBody || ""), forwardingNote);
+    aiResults = (await aiReviewEmail(supabase, source, parsed, subject || "", fromAddr || "", textBody || htmlToText(htmlBody || ""), forwardingNote)) || [];
   } catch (e) {
     console.error("AI review error:", e);
   }
-  if (!aiResult) {
+  if (!aiResults.length) {
+    let fallback: AIResult | null = null;
     try {
-      aiResult = await aiCategorize(source, parsed, subject || "", textBody || "", forwardingNote, supabase);
+      fallback = await aiCategorize(source, parsed, subject || "", textBody || "", forwardingNote, supabase);
     } catch (e) {
       console.error("AI categorization error:", e);
     }
+    aiResults = [fallback];
   }
 
-  // 7. Build candidate row
-  const candidate = buildCandidate(source, parsed, aiResult, {
+  // 7. Build one candidate row per reviewed transaction
+  const emailMeta = {
     email_subject: subject || "",
     email_from: fromAddr || "",
     email_body_text: textBody || "",
@@ -1761,18 +1780,43 @@ Reply with the lesson OR "NONE" — nothing else.`,
     email_message_id: messageId || "",
     email_received_at: emailDate || new Date().toISOString(),
     parse_errors: parseErrors,
-  }, forwardingNote);
+  };
+  const multi = aiResults.length > 1;
+  const candidates = aiResults.map((aiResult, i) => {
+    // The parser only reads an email-level total and the first order, so with
+    // several rows each one takes its amount, date and order from the review.
+    let rowParsed = parsed;
+    if (multi && parsed) {
+      const item = aiResult as ReviewItem | null;
+      rowParsed = {
+        ...parsed,
+        amount_usd: null, daily_cost: null, service_start: null, service_end: null, service_days: 1,
+        parsed_data: {
+          ...parsed.parsed_data,
+          cashback_amount: item?.amount_usd != null ? Math.abs(item.amount_usd) : null,
+          order_amount: null,
+          order_id: item?.order_id || null,
+          store_name: (item?.description || "").replace(/^rakuten\s*[-–]\s*/i, "") || null,
+          email_item: { index: i + 1, count: aiResults.length },
+        },
+      };
+    }
+    const candidate = buildCandidate(source, rowParsed, aiResult, emailMeta, forwardingNote);
 
-  // 7.5. Fallback date from email received date
-  if (!candidate.date && emailDate) {
-    const fallbackDate = new Date(emailDate).toISOString().slice(0, 10);
-    candidate.date = fallbackDate;
-    candidate.service_start = fallbackDate;
-    candidate.service_end = fallbackDate;
-  }
+    // 7.5. Fallback date from email received date
+    if (!candidate.date && emailDate) {
+      const fallbackDate = new Date(emailDate).toISOString().slice(0, 10);
+      candidate.date = fallbackDate;
+      candidate.service_start = fallbackDate;
+      candidate.service_end = fallbackDate;
+    }
+    return candidate;
+  });
+  const candidate = candidates[0];
+  const aiResult = aiResults[0];
 
   // 8. Insert into pending_imports
-  const { error } = await supabase.from("pending_imports").insert(candidate);
+  const { error } = await supabase.from("pending_imports").insert(candidates);
   if (error) {
     console.error("DB insert error:", error);
     return new Response(JSON.stringify({ error: error.message }), {
@@ -1785,6 +1829,7 @@ Reply with the lesson OR "NONE" — nothing else.`,
   return new Response(JSON.stringify({
     status: "ok",
     source,
+    rows: candidates.length,
     forwarding_note: forwardingNote?.raw || null,
     is_subscription: candidate.is_subscription || false,
     service_period: aiResult?.service_period || null,
