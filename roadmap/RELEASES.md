@@ -9,6 +9,15 @@
 
 ## 🚀 Releases
 
+### v3.3 — Dec 8, 2026
+
+#### v3.3.0
+<sub>Import straight from the bank feed and see where the bank and Disciplan disagree</sub>
+
+##### Features
+- **Bank feed in the statement import (FEA-129B)** — Entry ▸ Import has a Bank feed source next to CSV and PDF, with a badge counting rows waiting. Staged Plaid rows for an account become statement rows and go through the same AI categorization, duplicate, transfer, household Zelle and card-payment matching, review table and Save as a statement. Claude's hints from Trips and Shopping set tags (creating missing ones with dates), service periods, links and descriptions. Saved rows are marked imported with their ledger id and skipped rows are dismissed, so neither comes back; Undo returns them to waiting. The review header shows the bank balance next to what Disciplan will have after the save. AI calls cache the system prompt and reuse cached results per row. (~45,000 tokens)
+- **Bank reconciliation and missing-transaction diagnostics (FEA-129D)** — Each bank-fed account on the Balance Sheet gets a status dot and a "Bank $X · Disciplan $Y · checked 2h ago" line, and the Import card says how many accounts match and which is furthest off. Tapping opens a diagnostics sheet: the gap after rows still waiting, whether it changed since the last sync (unchanged gaps usually predate the feed), gap history, and the waiting, dismissed, matched and Disciplan-only rows, with any one row or pair that adds up to the gap highlighted. Fixes stay manual: restore a dismissed row, review a match again, open a ledger row, or open a balance adjustment prefilled with the bank's balance. The detailed sheet needs the `bank_feed_diagnostics` migration (`20261207214500`), tested rollback-only and not applied yet; until then it shows the totals only. (~40,000 tokens)
+
 ### v3.2 — Dec 7, 2026
 
 #### v3.2.3

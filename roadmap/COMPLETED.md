@@ -2,13 +2,15 @@
   ✅ SOURCE OF TRUTH — edit this file directly.
   After editing: run `bash scripts/build-roadmap.sh` to regenerate ROADMAP.md.
   ROADMAP.md is a generated artifact — never edit it directly.
-  Usage: grep FEA-NNN roadmap/COMPLETED.md   (137 items total)
+  Usage: grep FEA-NNN roadmap/COMPLETED.md   (139 items total)
 -->
 
 # Completed Items
 
 | ID | Item | Type | Completed |
 |----|------|------|-----------|
+| FEA-129D | **Bank reconciliation + missing-transaction diagnostics** — Balance Sheet dots and bank-vs-Disciplan lines, an Import card status line, and a diagnostics sheet (gap trend and history, waiting/dismissed/covered/ledger-only rows, one- and two-row gap matches) backed by `bank_feed_diagnostics`. Manual fixes only. | Feature → Done | Dec 8 |
+| FEA-129B | **Bank feed input in statement import** — Staged Plaid rows become statement rows and run through the existing AI, dedup, transfer, Zelle and card-payment steps, review table and `commitImport`; Claude's hints set tags, service periods and links; saved and skipped rows write back to staging. | Feature → Done | Dec 8 |
 | FEA-129A | **Bank feed: staging schema + ingest RPC** — `bank_account_map`, `bank_feed_txns`, `bank_balance_checks`, `bank_sync_runs` plus `ingest_bank_feed` (idempotent, posted-only, auto-cover of ledger/payslip/card-payment matches, balance check), `bank_feed_state` and `map_bank_account`. Applied via the Management API with its `schema_migrations` row. | Feature → Done | Dec 7 |
 | INF-08 | **Migration history backfill** — Four versions applied to live `schema_migrations` with no repo file (`20260731170000`, `20261014105200`, `20261106172000`, `20261106174900`) are now committed. Local and remote both list the same 51 versions, a clean base for FEA-129A. | Infra → Done | Dec 7 |
 | FEA-128 | **AI fallback for payslip and CSV import** — Rule-based parsers run first. Claude is called only when they find nothing or a payslip fails the net-pay check (payslips), or when no bank layout matches or most rows do not parse (CSVs). For payslips Claude extracts the current-period numbers, which feed the existing `generatePayslipTransactions`. For CSVs it maps columns, date format and charge sign, and rows are rewritten into a known profile or a generic one. Claude output is validated (net-pay reconciliation, column existence, readable dates, USD only); unknown employers are blocked until a `PAYSLIP_PROFILES` entry with `employerMatch` exists. AI-parsed stubs are badged, and ones that do not reconcile are excluded from Approve All. | Feature → Done | Nov 22 |
