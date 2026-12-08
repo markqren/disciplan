@@ -307,7 +307,7 @@ function renderEntry(el,opts){
         if(profile?.reparse)csv=profile.reparse(text);
         if(profile&&csv.rows.length&&csvMostlyUnreadable(csv,profile))profile=null;
         if(!profile){
-          if(!aiAvailable())throw new Error("Unrecognized bank format. Supported: Chase CC, Chase Chequing, AMEX, Bilt, Wells Fargo. Sign in or add an API key so AI can map other formats.");
+          if(!aiAvailable())throw new Error("Unrecognized bank format. Supported: Chase CC, Chase Chequing, AMEX, Bilt, Apple Card, Wells Fargo. Sign in or add an API key so AI can map other formats.");
           impStatus.textContent="Unrecognized format \u2014 asking Claude to map the columns...";
           const mapped=await aiMapCSV(text,file.name,[...impPtSel.options].map(o=>o.value).filter(Boolean));
           csv=mapped.csv;profile=mapped.profile;aiAcct=mapped.account;csvAINote=mapped.note;
@@ -317,6 +317,7 @@ function renderEntry(el,opts){
         else if(profile.name==="chase")acctGuess="Chase Sapphire";
         else if(profile.name==="amex")acctGuess="AMEX Rose Gold";
         else if(profile.name==="bilt"||profile.name==="bilt_legacy")acctGuess="Bilt";
+        else if(profile.name==="apple")acctGuess="Apple";
         else if(profile.name==="wells_fargo")acctGuess=/sav/i.test(file.name)?"Wells Fargo Savings":"Wells Fargo Checking";
         if(aiAcct)acctGuess=aiAcct;
       }

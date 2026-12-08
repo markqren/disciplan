@@ -3,7 +3,7 @@
 // synthetic statement row for its BANK_PROFILES layout and goes through
 // transformCSVRow unchanged. Plaid's sign matches amount_usd (positive = out).
 
-const BANK_FEED_PROFILES=["chase","chase_checking","amex","bilt"];
+const BANK_FEED_PROFILES=["chase","chase_checking","amex","bilt","apple"];
 const BANK_FEED_PFC_CAT={FOOD_AND_DRINK:"Food & Drink",GENERAL_MERCHANDISE:"Shopping",TRAVEL:"Travel",TRANSPORTATION:"Travel",ENTERTAINMENT:"Entertainment",RENT_AND_UTILITIES:"Bills & Utilities",MEDICAL:"Health & Wellness",PERSONAL_CARE:"Health & Wellness",HOME_IMPROVEMENT:"Home"};
 // Mirrors disciplan.bank_feed_is_card_payment and chase_checking classifyRow.
 const BANK_FEED_CARD_PAY_RE=/PAYMENT TO CHASE CARD ENDING|CHASE CREDIT CRD\s+(AUTOPAY|EPAY|RETRY PYMT)|AMERICAN EXPRESS ACH PMT|APPLECARD GSBANK|WF CREDIT CARD\s+AUTO PAY|WELLS FARGO CARD|BILT CARD|ORIG CO NAME:BILT/;
@@ -57,6 +57,10 @@ function bankFeedRow(f,profileName){
     // "housing" in a positive one; Plaid's Bilt names already match the CSV.
     const desc=isPay&&amt<0&&!/payment/i.test(name)?"Payment - "+name:name;
     return{"Transaction Date":date,"Posted Date":bankFeedMDY(f.date),Description:desc,Amount:String(amt)};
+  }
+  if(profileName==="apple"){
+    return{"Transaction Date":date,"Clearing Date":bankFeedMDY(f.date),Description:name,Merchant:f.merchant_name||"",Category:cat,
+      Type:isPay?"Payment":amt<0?"Credit":"Purchase","Amount (USD)":String(amt)};
   }
   return{"Transaction Date":date,Description:name,Amount:String(-amt),Category:cat,Type:isPay?"Payment":amt<0?"Return":"Sale"};
 }

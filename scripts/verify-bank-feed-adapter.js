@@ -58,6 +58,20 @@ check("payment without the word still a CC payment",c._isCCPayment&&c.amount_usd
 c=bilt({amount:-25,name:"AMAZON MKTPL REFUND",pfc_primary:"GENERAL_MERCHANDISE"});
 check("refund: negative credit, not a payment",c.amount_usd===-25&&!c._isCCPayment,c);
 
+console.log("apple card");
+const apple=f=>one(f,"apple","Apple");
+c=apple({amount:42.1,authorized_date:"2026-11-18",name:"WHOLEFDS SFO 10234",merchant_name:"Whole Foods",pfc_primary:"FOOD_AND_DRINK",pfc_detailed:"FOOD_AND_DRINK_GROCERIES"});
+check("purchase: amount as-is, authorized date, bank category",c.amount_usd===42.1&&c.date==="2026-11-18"&&c._status==="pending"&&c._bankCategory==="Groceries"&&!c._isCCPayment,c);
+c=apple({amount:-850,name:"ACH DEPOSIT INTERNET TRANSFER FROM ACCOUNT ENDING IN 1234",pfc_primary:"LOAN_PAYMENTS",pfc_detailed:"LOAN_PAYMENTS_CREDIT_CARD_PAYMENT"});
+check("payment: CC payment named for Apple",c._isCCPayment&&c.description==="Bill Paid: Apple"&&c.amount_usd===-850,c);
+c=apple({amount:-18.5,name:"AMAZON.COM RETURN",pfc_primary:"GENERAL_MERCHANDISE"});
+check("refund: negative credit, not a payment",c.amount_usd===-18.5&&!c._isCCPayment,c);
+const appleCSV=call("parseCSV",'Transaction Date,Clearing Date,Description,Merchant,Category,Type,Amount (USD),Purchased By\n11/18/2026,11/19/2026,"UBER *TRIP HELP.UBER.COM","Uber","Transportation","Purchase","23.45","Mark Ren"\n11/20/2026,11/20/2026,"ACH DEPOSIT INTERNET TRANSFER","Ach Deposit Internet Transfer","Payment","Payment","-500.00","Mark Ren"');
+const appleProf=call("detectBankProfile",appleCSV.headers);
+check("Apple CSV detected as apple",appleProf&&appleProf.name==="apple",appleProf&&appleProf.name);
+const ac=appleCSV.rows.map((r,i)=>call("transformCSVRow",r,appleProf,"Apple","",i));
+check("Apple CSV purchase and payment",ac[0].amount_usd===23.45&&ac[0].date==="2026-11-18"&&!ac[0]._isCCPayment&&ac[1]._isCCPayment&&ac[1].amount_usd===-500,ac);
+
 console.log("chase checking");
 const chk=f=>one(f,"chase_checking","Chase Chequing");
 c=chk({amount:23.1,name:"COSTCO WHSE #0144",payment_channel:"in store",pfc_primary:"GENERAL_MERCHANDISE"});

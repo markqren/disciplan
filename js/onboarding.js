@@ -181,7 +181,7 @@ async function renderOnboarding(el){
           csv=parseCSV(text);
           if(!csv.rows.length)continue;
           fp=detectBankProfile(csv.headers);
-          if(!fp)throw new Error(`Unrecognized bank format in ${file.name}. Supported: Chase CC, Chase Chequing, AMEX, Bilt, Wells Fargo PDF`);
+          if(!fp)throw new Error(`Unrecognized bank format in ${file.name}. Supported: Chase CC, Chase Chequing, AMEX, Bilt, Apple Card, Wells Fargo PDF`);
           if(fp.reparse)csv=fp.reparse(text);
         }
         if(profile&&fp.name!==profile.name)throw new Error(`Mixed bank formats: ${file.name} is ${fp.name} but earlier files are ${profile.name}. Import one account format at a time.`);
