@@ -121,6 +121,8 @@ Per account per run: `run_id, account_map_id, payment_type, owner, household_id,
 
 `p_dry_run` exists for testing: same code path, writes done in a `BEGIN … EXCEPTION` block, a sentinel exception rolls them back, and the summary is returned. The Claude skill uses real runs.
 
+Payload: Plaid field names (`account_id`, `balances`, `transactions[].transaction_id`, `personal_finance_category`, `pending`, optional `hints`); the full shape is in the header of `supabase/migrations/20261207163000_bank_feed.sql`.
+
 Per account in `p_payload.accounts`:
 1. **Map** by `(source, external_account_id)`. Unmapped → `unmapped_accounts` (with a remap suggestion if institution + mask + subtype match an existing map). Skip.
 2. **Window:** ignore rows dated before `feed_start_date`. Ignore any row with `pending: true` (count it in `skipped.pending`).

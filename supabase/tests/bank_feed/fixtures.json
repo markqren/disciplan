@@ -1,0 +1,69 @@
+{
+  "run1": {
+    "source": "plaid_claude",
+    "actor": "test_owner",
+    "context": {"trips": [{"name": "Test Trip", "start": "2026-11-16", "end": "2026-11-19", "tag": "testtrip", "places": ["Tahoe"]}]},
+    "accounts": [
+      {
+        "account_id": "tst_acct_card", "institution": "Chase", "name": "Test Card", "official_name": "Test Card Visa",
+        "mask": "1111", "type": "credit", "subtype": "credit card",
+        "balances": {"current": 114.50, "available": null, "limit": 5000, "as_of": "2026-11-26T10:00:00-08:00"},
+        "transactions": [
+          {"transaction_id": "tst_c1", "date": "2026-11-12", "authorized_date": "2026-11-11", "amount": 4.50, "iso_currency_code": "USD",
+           "name": "BLUE BOTTLE COFFEE", "merchant_name": "Blue Bottle Coffee",
+           "personal_finance_category": {"primary": "FOOD_AND_DRINK", "detailed": "FOOD_AND_DRINK_COFFEE"}, "payment_channel": "in store", "pending": false},
+          {"transaction_id": "tst_c2", "date": "2026-11-15", "authorized_date": "2026-11-15", "amount": 20.00, "iso_currency_code": "USD",
+           "name": "CHIPOTLE 1234", "merchant_name": "Chipotle",
+           "personal_finance_category": {"primary": "FOOD_AND_DRINK", "detailed": "FOOD_AND_DRINK_FAST_FOOD"}, "payment_channel": "in store", "pending": false},
+          {"transaction_id": "tst_c3", "date": "2026-11-18", "authorized_date": "2026-11-17", "amount": 60.00, "iso_currency_code": "USD",
+           "name": "SAFEWAY #0000", "merchant_name": "Safeway",
+           "personal_finance_category": {"primary": "FOOD_AND_DRINK", "detailed": "FOOD_AND_DRINK_GROCERIES"}, "payment_channel": "in store", "pending": false,
+           "hints": {"source": "trips", "confidence": "high", "note": "Groceries for the Tahoe cabin", "tag": "testtrip"}},
+          {"transaction_id": "tst_c4", "date": "2026-11-25", "authorized_date": "2026-11-25", "amount": 9.99, "iso_currency_code": "USD",
+           "name": "NETFLIX.COM", "merchant_name": "Netflix", "pending": true},
+          {"transaction_id": "tst_c5", "date": "2026-10-20", "authorized_date": "2026-10-19", "amount": 15.00, "iso_currency_code": "USD",
+           "name": "OLD PURCHASE", "pending": false},
+          {"transaction_id": "tst_c6", "date": "2026-11-19", "authorized_date": "2026-11-19", "amount": -10.00, "iso_currency_code": "USD",
+           "name": "REI REFUND", "merchant_name": "REI", "pending": false}
+        ]
+      },
+      {
+        "account_id": "tst_acct_chk", "institution": "Chase", "name": "Test Checking", "official_name": "Total Checking",
+        "mask": "2222", "type": "depository", "subtype": "checking",
+        "balances": {"current": 2400.00, "available": 2400.00, "limit": null, "as_of": "2026-11-26T10:00:00-08:00"},
+        "transactions": [
+          {"transaction_id": "tst_k1", "date": "2026-11-21", "authorized_date": null, "amount": -3000.00, "iso_currency_code": "USD",
+           "name": "PINTEREST INC PAYROLL", "personal_finance_category": {"primary": "INCOME", "detailed": "INCOME_WAGES"}, "payment_channel": "other", "pending": false},
+          {"transaction_id": "tst_k2", "date": "2026-11-22", "authorized_date": null, "amount": 500.00, "iso_currency_code": "USD",
+           "name": "Payment to Chase card ending in 1111", "personal_finance_category": {"primary": "LOAN_PAYMENTS", "detailed": "LOAN_PAYMENTS_CREDIT_CARD_PAYMENT"}, "payment_channel": "other", "pending": false},
+          {"transaction_id": "tst_k3", "date": "2026-11-23", "authorized_date": "2026-11-22", "amount": 30.00, "iso_currency_code": "USD",
+           "name": "TRADER JOE S #000", "merchant_name": "Trader Joe's", "personal_finance_category": {"primary": "FOOD_AND_DRINK", "detailed": "FOOD_AND_DRINK_GROCERIES"}, "payment_channel": "in store", "pending": false}
+        ]
+      },
+      {
+        "account_id": "tst_acct_unknown", "institution": "Chase", "name": "Unknown", "mask": "9999", "type": "credit", "subtype": "credit card",
+        "balances": {"current": 1.00},
+        "transactions": [
+          {"transaction_id": "tst_u1", "date": "2026-11-20", "amount": 1.00, "name": "SHOULD NOT STAGE", "pending": false}
+        ]
+      }
+    ]
+  },
+  "dry_extra": {
+    "transaction_id": "tst_c7", "date": "2026-11-24", "authorized_date": "2026-11-24", "amount": 12.34, "iso_currency_code": "USD",
+    "name": "DRY RUN ONLY", "pending": false
+  },
+  "run2_card": {
+    "transaction_id": "tst_c8", "date": "2026-11-25", "authorized_date": "2026-11-24", "amount": 7.25, "iso_currency_code": "USD",
+    "name": "PHILZ COFFEE", "merchant_name": "Philz Coffee", "pending": false
+  },
+  "bad_payload": {
+    "accounts": [
+      {"account_id": "tst_acct_card", "transactions": [
+        {"transaction_id": "tst_bad1", "date": "11/20/2026", "amount": 5},
+        {"date": "2026-11-20", "amount": "abc"}
+      ]},
+      {"transactions": []}
+    ]
+  }
+}
