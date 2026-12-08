@@ -43,6 +43,21 @@ check("autopay: CC payment via detectPayment",c._isCCPayment&&c.amount_usd===-78
 c=one({amount:-500,name:"MOBILE PAYMENT - THANK YOU",pfc_primary:"LOAN_PAYMENTS",pfc_detailed:"LOAN_PAYMENTS_CREDIT_CARD_PAYMENT"},"amex","AMEX Rose Gold");
 check("other payment wording still a CC payment",c._isCCPayment&&c.amount_usd===-500,c);
 
+console.log("bilt card");
+const bilt=f=>one(f,"bilt","Bilt");
+c=bilt({amount:19.51,authorized_date:"2026-11-18",name:"PayPal",pfc_primary:"GENERAL_MERCHANDISE"});
+check("purchase: amount as-is, authorized date",c.amount_usd===19.51&&c.date==="2026-11-18"&&c._status==="pending"&&!c._isCCPayment,c);
+c=bilt({amount:3495,date:"2026-12-01",name:"Bilt Housing Payment",merchant_name:"Bilt",pfc_primary:"RENT_AND_UTILITIES",pfc_detailed:"RENT_AND_UTILITIES_RENT"});
+check("housing charge: rent accrued over the month",c._isRent&&c.category_id==="rent"&&c.service_start==="2026-12-01"&&c.service_end==="2026-12-31"&&c.amount_usd===3495,c);
+c=bilt({amount:-3495,date:"2026-12-01",name:"Payment - Bilt Housing",pfc_primary:"RENT_AND_UTILITIES",pfc_detailed:"RENT_AND_UTILITIES_RENT"});
+check("housing payoff: CC payment, not rent",c._isCCPayment&&!c._isRent&&c.amount_usd===-3495,c);
+c=bilt({amount:-2233.23,name:"Autopay Payment",pfc_primary:"LOAN_PAYMENTS",pfc_detailed:"LOAN_PAYMENTS_CREDIT_CARD_PAYMENT"});
+check("autopay: CC payment named for Bilt",c._isCCPayment&&c.description==="Bill Paid: Bilt"&&c.amount_usd===-2233.23,c);
+c=bilt({amount:-100,name:"THANK YOU",pfc_primary:"LOAN_PAYMENTS",pfc_detailed:"LOAN_PAYMENTS_CREDIT_CARD_PAYMENT"});
+check("payment without the word still a CC payment",c._isCCPayment&&c.amount_usd===-100,c);
+c=bilt({amount:-25,name:"AMAZON MKTPL REFUND",pfc_primary:"GENERAL_MERCHANDISE"});
+check("refund: negative credit, not a payment",c.amount_usd===-25&&!c._isCCPayment,c);
+
 console.log("chase checking");
 const chk=f=>one(f,"chase_checking","Chase Chequing");
 c=chk({amount:23.1,name:"COSTCO WHSE #0144",payment_channel:"in store",pfc_primary:"GENERAL_MERCHANDISE"});
