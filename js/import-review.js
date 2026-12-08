@@ -144,6 +144,7 @@ function renderReviewTable(container,candidates){
   // once they arrive so scoped options replace the PTS fallback. Defer so we
   // never destroy a focused native <select> (Safari/iOS treats that as a reload).
   if(!_acctLabels.length)acctLabelsReady().then(l=>{if(l&&l.length)scheduleReviewRerender(container,candidates)});
+  if(candidates._bankFeed)container.append(bankFeedReviewHeader(container,candidates));
   const skipped=candidates.filter(c=>c._status==="skipped");
   const dupes=candidates.filter(c=>c._isDuplicate);
   const hi=candidates.filter(c=>c.ai_confidence==="high"&&c._status!=="skipped");
@@ -180,10 +181,12 @@ function renderReviewTable(container,candidates){
     if(!swProceed){saving=false;saveBtn.disabled=false;saveBtn.textContent="Save Approved";return}
     saveBtn.textContent="Saving...";
     try{
-      const summary=await commitImport(candidates);
+      const summary=await commitImport(candidates,candidates._bankFeed?{batchPrefix:"bankfeed"}:undefined);
+      if(candidates._bankFeed)await bankFeedAfterSave(candidates,summary);
       renderReviewTable(container,candidates);
       showUndo(`\u2713 Imported ${summary.count} transactions`,async()=>{
         await undoImportBatchTxns(summary.batchId);
+        if(summary.feedIds)await bankFeedUndo(summary.feedIds);
         state.txnCount-=summary.count;document.getElementById("dbStatus").textContent=`\u25CF ${state.txnCount.toLocaleString()} txns`;
       });
       const sumEl=h("div",{class:"preview",style:{marginTop:"12px"}});
@@ -249,6 +252,10 @@ function renderReviewTable(container,candidates){
     const descSub=h("div",{style:{fontSize:"10px",color:c._ccMissing?"var(--y)":"rgba(255,255,255,0.25)",overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap"}});
     descSub.textContent=c._skipReason?c._skipReason+(c._rawDescription?" \u00b7 "+c._rawDescription:""):c._rawDescription;
     descTd.append(descMain,descSub);
+    if(c._hints&&typeof bankFeedHintLine==="function"){
+      const hl=bankFeedHintLine(c,()=>openImportReimburse(c,()=>renderReviewTable(container,candidates)));
+      if(hl)descTd.append(hl);
+    }
     if(c._reimburse){
       const hint=h("div",{style:{fontSize:"10px",color:"var(--g)",marginTop:"1px",overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap"}},reimburseHint(c._reimburse));
       descTd.append(hint);
@@ -604,13 +611,15 @@ function openImportEditModal(candidates,idx,reviewContainer){
 }
 
 function openImportReimburse(c,onDone){
+  const sug=c._hints&&c._hints.split_suggestion;
   openReimburseForm({
     description:c.description||c._rawDescription,
     amount_usd:c.amount_usd,date:c.date,category_id:c.category_id,
     service_start:c.service_start,service_end:c.service_end,tag:c.tag||""
   },{
     collectOnly:true,
-    defaultPerson:(c._reimburse&&c._reimburse.person)||defaultSplitPerson(),
+    defaultRatio:(!c._reimburse&&sug&&sug.share>0&&sug.share<=1)?sug.share:undefined,
+    defaultPerson:(c._reimburse&&c._reimburse.person)||(sug&&sug.person)||defaultSplitPerson(),
     submitLabel:"Set Split",
     onCollect:spec=>{
       c._reimburse=spec;
@@ -839,7 +848,8 @@ async function confirmRebalanceBackdating(candidates){
   return confirm(`Some rows are already included in a rebalanced account balance:\n\n${lines.join("\n")}\n\nSaving them counts that money twice unless you rebalance again afterward. Save anyway?`);
 }
 
-async function commitImport(candidates){
+async function commitImport(candidates,opts){
+  opts=opts||{};
   const approved=candidates.filter(c=>c._status==="approved");
   if(!approved.length)throw new Error("No approved transactions to save.");
   if(approved.some(c=>c._isCCPayment&&(!c._ccPaymentPair||!c._ccPaymentPair.payment_type))){
@@ -849,7 +859,7 @@ async function commitImport(candidates){
   if(valid.length<approved.length)console.warn(`commitImport: dropped ${approved.length-valid.length} rows with missing dates`);
   if(!valid.length)throw new Error("All approved transactions have invalid dates.");
   valid.forEach(normalizeCandidateServicePeriod);
-  const batchId="import-"+new Date().toISOString().slice(0,16);
+  const batchId=(opts.batchPrefix||"import")+"-"+new Date().toISOString().slice(0,16);
   const rows=valid.map(c=>({
     date:c.date,service_start:c.service_start,service_end:c.service_end,
     description:c.description,category_id:c.category_id,
@@ -909,7 +919,7 @@ async function commitImport(candidates){
     });
   }
   const uniqueTags=[...new Set(rows.map(r=>r.tag).filter(Boolean))];
-  for(const t of uniqueTags)await ensureTagExists(t);
+  for(const t of uniqueTags)await ensureTagExists(t,(valid.find(c=>c._tagMeta&&(c.tag||"").toLowerCase().trim()===t)||{})._tagMeta);
   const inserted=await sb("transactions",{method:"POST",headers:{"Prefer":"return=representation"},body:JSON.stringify(rows)});
   state.txnCount+=rows.length;
   document.getElementById("dbStatus").textContent=`\u25CF ${state.txnCount.toLocaleString()} txns`;
@@ -1031,6 +1041,7 @@ async function commitImport(candidates){
   return{
     count:valid.length+splitCount,
     imported:valid,
+    inserted:inserted.slice(0,valid.length),
     skipped:candidates.filter(c=>c._status==="skipped").length,
     dupes:candidates.filter(c=>c._isDuplicate).length,
     batchId,

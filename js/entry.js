@@ -362,7 +362,14 @@ function renderEntry(el,opts){
     impBtn.disabled=false;impBtn.textContent="Import";
   }},"Import");
 
+  const bankFeedEl=bankFeedSource({ptSel:impPtSel,tagInp:impTagInp,apiKeyInp,status:impStatus,review:impReview,
+    canStart:()=>confirmDiscardImportEdits(impCandidates,impReviewBaseline),
+    onLoaded:c=>{impCandidates=c;impReviewBaseline=snapshotImportReview(c)}});
+  if(state.bankFeedWaiting>0){
+    impHdr.append(h("span",{style:{fontSize:"11px",color:"#F2CC8F"}},`Bank feed \u00b7 ${state.bankFeedWaiting} new`));
+  }
   impBody.append(row(field("CSV or PDF",fileInp),field("Payment Account",impPtSel)));
+  impBody.append(bankFeedEl);
   impBody.append(row(field("Bulk Tag (optional)",impTagInp),apiKeyField));
   impBody.append(row(modelField));
   impBody.append(impBtn);

@@ -82,9 +82,13 @@ async function fetchSubscriptions(){
   catch(e){console.warn("Subscription detection failed:",e);return[]}
 }
 
-async function aiCategorize(candidates,merchantPatterns,sampleDescriptions,isCheckingAccount,profileName,detectedSubs,aiRules,onProgress){
+// opts.hintsByIndex: {candidateIndex: hint} from the bank feed (FEA-129). The
+// static prompt is a cached system block; only the transactions vary per batch.
+async function aiCategorize(candidates,merchantPatterns,sampleDescriptions,isCheckingAccount,profileName,detectedSubs,aiRules,onProgress,opts){
   if(!aiAvailable())return null;
-  const promptFor=(items)=>`You are a personal finance assistant that categorizes AND cleans up transaction descriptions for a detailed expense tracker.
+  const hintsByIndex=(opts&&opts.hintsByIndex)||{};
+  const hasHints=Object.keys(hintsByIndex).length>0;
+  const system=`You are a personal finance assistant that categorizes AND cleans up transaction descriptions for a detailed expense tracker.
 
 CATEGORY TAXONOMY (use exact IDs):
 - entertainment: Entertainment (concerts, movies, events, activities, sports — NOT accommodation or games)
@@ -152,8 +156,9 @@ When a candidate matches a detected subscription merchant:
 `:""}
 ${aiRules&&aiRules.length?`USER-DEFINED RULES (these override all other signals — highest priority):
 ${aiRules.map(r=>r.rule_text).join("\n")}
-`:""}TRANSACTIONS TO CATEGORIZE AND CLEAN:
-${JSON.stringify(items)}
+`:""}${hasHints?`CONTEXT HINTS FROM CLAUDE:
+Some transactions carry a "hint" from the user's own shopping and trip records. Trust a hint for what the purchase was and how to describe it. USER-DEFINED RULES still win. Do not invent details beyond the hint.
+`:""}The user message lists the transactions to categorize and clean.
 
 For each transaction, return a JSON array of objects:
 [{"i": <index>, "cat": "<category_id>", "conf": "high|medium|low", "desc": "<cleaned description>"}]
@@ -205,16 +210,23 @@ Return ONLY the JSON array, no other text.`;
   // downloads at ~1000 rows and an onboard can span several files; ~1,500 rows
   // can never fit in one response, which silently truncated the JSON and failed
   // the whole import. 40 rows/call, 4 calls in parallel, results merged by index.
-  const all=candidates.map((c,i)=>({index:i,description:c._rawDescription,amount:c.amount_usd,bankCategory:c._bankCategory}))
-    .filter(item=>{const c=candidates[item.index];return c._status!=="skipped"&&!c._isTransfer&&!c._isCCPayment&&!c._isBillPay&&!c._isPayroll&&!c._isRent});
+  const all=candidates.map((c,i)=>{
+    const item={index:i,description:c._rawDescription,amount:c.amount_usd,bankCategory:c._bankCategory};
+    const hn=hintsByIndex[i];
+    if(hn)item.hint={source:hn.source,confidence:hn.confidence,note:hn.note,description:hn.description,category_id:hn.category_id,tag:hn.tag};
+    return item;
+  }).filter(item=>{const c=candidates[item.index];return c._status!=="skipped"&&!c._isTransfer&&!c._isCCPayment&&!c._isBillPay&&!c._isPayroll&&!c._isRent});
   const BATCH=40,CONC=4;
   const batches=[];for(let i=0;i<all.length;i+=BATCH)batches.push(all.slice(i,i+BATCH));
+  // The first batch runs alone so it writes the prompt cache the others read.
+  const waves=batches.length?[batches.slice(0,1)]:[];
+  for(let i=1;i<batches.length;i+=CONC)waves.push(batches.slice(i,i+CONC));
+  const sysBlocks=[{type:"text",text:system,cache_control:{type:"ephemeral"}}];
   const out=[];let anyOk=false,authFail=false,done=0;
-  for(let i=0;i<batches.length;i+=CONC){
-    const group=batches.slice(i,i+CONC);
+  for(const group of waves){
     const settled=await Promise.all(group.map(async b=>{
       try{
-        const r=await callClaude({model:getAIModel(),max_tokens:8000,messages:[{role:"user",content:promptFor(b)}]});
+        const r=await callClaude({model:getAIModel(),max_tokens:8000,system:sysBlocks,messages:[{role:"user",content:`TRANSACTIONS TO CATEGORIZE AND CLEAN:\n${JSON.stringify(b)}\n\nReturn ONLY the JSON array.`}]});
         if(r.status===401){authFail=true;return null}
         if(!r.ok){console.warn(`aiCategorize batch ${r.status}:`,await r.text());return null}
         const data=await r.json();const txt=data.content?.[0]?.text||"";

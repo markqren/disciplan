@@ -37,7 +37,8 @@ function setHiddenTabsFor(view,list){
 
 
 // Ensure a tag exists in the tags table; prompt user to create if new
-async function ensureTagExists(tagName){
+// meta {start,end,tag_type} prefills the dates and type (bank feed hints).
+async function ensureTagExists(tagName,meta){
   if(!tagName)return;
   const existing=await sb("tags?select=name");
   if(existing.some(t=>t.name.toLowerCase()===tagName.toLowerCase()))return;
@@ -48,10 +49,11 @@ async function ensureTagExists(tagName){
     hdr.append(h("h3",{style:{margin:"0"}},"New Tag Detected"));
     hdr.append(h("div",{style:{fontSize:"12px",color:"rgba(255,255,255,0.5)",marginTop:"6px"}},`"${tagName}" doesn't exist in the tags table yet.`));
     modal.append(hdr);
-    const tStart=h("input",{class:"inp",type:"date"});
-    const tEnd=h("input",{class:"inp",type:"date"});
+    const tStart=h("input",{class:"inp",type:"date",value:(meta&&meta.start)||""});
+    const tEnd=h("input",{class:"inp",type:"date",value:(meta&&meta.end)||""});
     const tType=h("select",{class:"inp"});
     ["trip","event","recurring"].forEach(v=>tType.append(h("option",{value:v},v)));
+    if(meta&&meta.tag_type&&["trip","event","recurring"].includes(meta.tag_type))tType.value=meta.tag_type;
     function mF(lbl,inp){const d=h("div");d.append(h("label",{class:"lbl"},lbl));d.append(inp);return d}
     function mR(...ch){const d=h("div",{style:{display:"grid",gridTemplateColumns:ch.length===2?"1fr 1fr":"1fr",gap:"12px",marginBottom:"14px"}});ch.forEach(x=>d.append(x));return d}
     modal.append(mR(mF("Start Date",tStart),mF("End Date",tEnd)));

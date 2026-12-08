@@ -61,6 +61,7 @@
 <script src="js/import-engine.js"></script>
 <script src="js/payslip-parser.js"></script>
 <script src="js/wf-statement-parser.js"></script>
+<script src="js/bank-feed.js"></script>
 <script src="js/linking.js"></script>
 <script src="js/reimburse-form.js"></script>
 <script src="js/income-stmt.js"></script>
@@ -125,7 +126,7 @@ function renderMobNav(){
   MOB_NAV_PRIMARY.forEach(([id,label,ico])=>{
     if(hidden.includes(id))return;
     const disabled=offline&&(id==="entry");
-    nav.append(h("button",{type:"button",class:"mob-nav-btn"+(state.tab===id?" on":""),style:disabled?{opacity:"0.35"}:{},onClick:()=>{if(disabled)return;switchTab(id)}},h("span",{class:"ico"},ico),label));
+    nav.append(h("button",{type:"button",class:"mob-nav-btn"+(state.tab===id?" on":""),style:disabled?{opacity:"0.35"}:{},onClick:()=>{if(disabled)return;switchTab(id)}},h("span",{class:"ico"},ico),bankFeedTabLabel(id,label)));
   });
   if(isWideMobile()&&!hidden.includes("balance")){
     nav.append(h("button",{type:"button",class:"mob-nav-btn"+(state.tab==="balance"?" on":""),onClick:()=>switchTab("balance")},h("span",{class:"ico"},"◫"),"Balance"));
@@ -141,7 +142,7 @@ function renderTabs(){
   TABS.forEach(([id,label])=>{
     if(hidden.includes(id))return;
     const disabled=offline&&(id==="entry"||id==="export");
-    const b=h("button",{class:"tab"+(state.tab===id?" on":""),style:disabled?{opacity:"0.3",cursor:"default"}:{},onClick:()=>switchTab(id)},label);
+    const b=h("button",{class:"tab"+(state.tab===id?" on":""),style:disabled?{opacity:"0.3",cursor:"default"}:{},onClick:()=>switchTab(id)},bankFeedTabLabel(id,label));
     bar.append(b);
   });
   const so=h("button",{class:"tab",style:{color:"rgba(255,255,255,0.3)",borderColor:"transparent",fontSize:"11px"},onClick:()=>supabaseClient.auth.signOut()},"sign out");
@@ -301,6 +302,7 @@ async function init(){
       }
     }
   }catch(e){/* silent — non-critical */}
+  refreshBankFeedBadge();
   // Auto-link reimbursements (fire-and-forget, don't block app load)
   scanForReimbursementLinks().catch(e=>console.error("Link scan error:",e));
   // Surface pending cross-person shared transactions for approval
