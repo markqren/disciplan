@@ -10,6 +10,12 @@
 
 ### v3.2 — Dec 7, 2026
 
+#### v3.2.2
+<sub>Cashback that arrives before its purchase links up later</sub>
+
+##### Fixes
+- **Rakuten cashback waits for its purchase** — Rakuten usually emails before the card charge is imported, so the cashback saved unlinked and the one search at Save never ran again. An unlinked Rakuten credit now counts as waiting for its parent: the email review says so, and the link scan (app load, Ledger tab, and after any import that adds a purchase) finds the purchase by store name and asks you to confirm in the Confirm Auto-Links modal. On confirm the cashback joins the purchase's group and takes its category and service period, keeping its own earned date. (~6,500 tokens)
+
 #### v3.2.1
 <sub>One forwarded email can become several pending imports</sub>
 
