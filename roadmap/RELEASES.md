@@ -11,6 +11,16 @@
 
 ### v3.3 — Dec 8, 2026
 
+#### v3.3.1
+<sub>Bilt and Apple Card join the bank feed</sub>
+
+##### Features
+- **Bilt in the bank feed** — Bilt accounts mapped by Claude were blocked with "bilt not supported yet". Staged Bilt rows now become Bilt statement rows, so purchases go to the AI, "Bilt Housing Payment" becomes the month's rent accrued across the month, and "Payment - Bilt Housing" and autopays become Bilt card payments, the same as the CSV. Checked against the 29 rows already staged. (~6,000 tokens)
+- **Apple Card statements and bank feed** — The importer recognizes Apple Card's CSV export (purchases, payments as "Bill Paid: Apple", refunds as credits) and guesses the Apple account. The bank feed has an Apple adapter, and migration `20261208143900` lets Claude map an account to the `apple` profile; it is tested rollback-only and not applied yet. (~7,000 tokens)
+
+##### Fixes
+- **Entry import card renamed** — "Import CSV / PDF" is now "Import Transactions", since it also takes the bank feed. (~500 tokens)
+
 #### v3.3.0
 <sub>Import straight from the bank feed and see where the bank and Disciplan disagree</sub>
 
