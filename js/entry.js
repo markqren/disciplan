@@ -241,12 +241,12 @@ function renderEntry(el,opts){
   el.append(card);
   if(opts.quick){setTimeout(()=>amtInp.focus(),50);return}
 
-  // ── Import CSV Section ──
+  // ── Import Transactions Section ──
   const impCard=h("div",{class:"cd"});
   let impOpen=false;
   const impHdr=h("div",{style:{display:"flex",alignItems:"center",gap:"8px",cursor:"pointer"},onClick:()=>{impOpen=!impOpen;impArrow.textContent=impOpen?"\u25BE":"\u25B8";impBody.classList.toggle("hidden")}});
   const impArrow=h("span",{style:{fontSize:"10px",color:"rgba(255,255,255,0.4)"}},"\u25B8");
-  impHdr.append(impArrow,h("h3",{style:{margin:"0"}},"Import CSV / PDF"));
+  impHdr.append(impArrow,h("h3",{style:{margin:"0"}},"Import Transactions"));
   impCard.append(impHdr);
 
   const impBody=h("div",{class:"hidden",style:{marginTop:"16px"}});
