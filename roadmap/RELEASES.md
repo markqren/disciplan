@@ -11,6 +11,12 @@
 
 ### v3.2 — Dec 7, 2026
 
+#### v3.2.3
+<sub>The bank feed backend is live</sub>
+
+##### Features
+- **Bank feed staging (FEA-129A)** — Claude can now stage posted Plaid transactions and balances through `disciplan.ingest_bank_feed`. Rows land in `bank_feed_txns` (one per Plaid id, never deleted, never resent), rows the ledger already has are auto-covered (ledger match, payslip deposit, card payment paired with its card-side row), and each sync stores a bank-vs-ledger balance check. `bank_feed_state` tells Claude where to fetch from and which ids are already staged; `map_bank_account` links a Plaid account to a Disciplan account. Nothing reaches the ledger until a later release adds the Bank feed input to the statement import. Tested with rollback-only fixtures (`scripts/run-bank-feed-tests.py`). (~30,000 tokens)
+
 #### v3.2.2
 <sub>Cashback that arrives before its purchase links up later</sub>
 

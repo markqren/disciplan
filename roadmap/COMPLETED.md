@@ -2,13 +2,14 @@
   ✅ SOURCE OF TRUTH — edit this file directly.
   After editing: run `bash scripts/build-roadmap.sh` to regenerate ROADMAP.md.
   ROADMAP.md is a generated artifact — never edit it directly.
-  Usage: grep FEA-NNN roadmap/COMPLETED.md   (136 items total)
+  Usage: grep FEA-NNN roadmap/COMPLETED.md   (137 items total)
 -->
 
 # Completed Items
 
 | ID | Item | Type | Completed |
 |----|------|------|-----------|
+| FEA-129A | **Bank feed: staging schema + ingest RPC** — `bank_account_map`, `bank_feed_txns`, `bank_balance_checks`, `bank_sync_runs` plus `ingest_bank_feed` (idempotent, posted-only, auto-cover of ledger/payslip/card-payment matches, balance check), `bank_feed_state` and `map_bank_account`. Applied via the Management API with its `schema_migrations` row. | Feature → Done | Dec 7 |
 | INF-08 | **Migration history backfill** — Four versions applied to live `schema_migrations` with no repo file (`20260731170000`, `20261014105200`, `20261106172000`, `20261106174900`) are now committed. Local and remote both list the same 51 versions, a clean base for FEA-129A. | Infra → Done | Dec 7 |
 | FEA-128 | **AI fallback for payslip and CSV import** — Rule-based parsers run first. Claude is called only when they find nothing or a payslip fails the net-pay check (payslips), or when no bank layout matches or most rows do not parse (CSVs). For payslips Claude extracts the current-period numbers, which feed the existing `generatePayslipTransactions`. For CSVs it maps columns, date format and charge sign, and rows are rewritten into a known profile or a generic one. Claude output is validated (net-pay reconciliation, column existence, readable dates, USD only); unknown employers are blocked until a `PAYSLIP_PROFILES` entry with `employerMatch` exists. AI-parsed stubs are badged, and ones that do not reconcile are excluded from Approve All. | Feature → Done | Nov 22 |
 | FEA-127 | **Wells Fargo statement PDF import** — Everyday Checking (and Way2Save) PDFs parse through the existing `wells_fargo` CSV pipeline. Card bill pays are skipped and flagged when the matching `Bill Paid:` row is not in the ledger yet; checking→savings online transfers post as a linked net-$0 pair. Running-balance solver distinguishes deposits from withdrawals. | Feature → Done | Oct 20 |
