@@ -130,6 +130,7 @@ async function renderBS(el){
     if(!byType.credit.length&&!workCap.length)liabCard.innerHTML+=`<div style="color:rgba(255,255,255,0.2);font-size:12px;padding:20px;text-align:center">No liabilities recorded</div>`
     row2.append(liabCard);
     body.append(row2);
+    if(typeof decorateBankFeedBS==="function")decorateBankFeedBS(row2);
 
     // Right-click an account row → context menu (Balance Adjustment, ...)
     row2.addEventListener("contextmenu",e=>{
@@ -233,7 +234,9 @@ function showAcctContextMenu(x,y,name,isAsset,bal,acctType){
 // flipping — so it works regardless of how the account is classified. Writes one
 // category="adjustment" transaction (amount_usd = net - target) to true up the
 // live ledger without touching the income statement.
-function showBalanceAdjustment(name,_isAsset,fallbackBal){
+// opts.target prefills the new value (bank feed diagnostics: bank balance minus rows still to import).
+function showBalanceAdjustment(name,_isAsset,fallbackBal,opts){
+  opts=opts||{};
   const existing=document.querySelector(".modal-bg");if(existing)existing.remove();
   const bg=h("div",{class:"modal-bg",onClick:e=>{if(e.target===bg)bg.remove()}});
   const modal=h("div",{class:"modal",style:{maxWidth:"440px"}});
@@ -271,10 +274,10 @@ function showBalanceAdjustment(name,_isAsset,fallbackBal){
     const found=(bals||[]).find(b=>b.payment_type===name);
     if(found)net=parseFloat(found.net_balance)||0;
     liveRow.textContent=`Current ledger balance: ${fmtF(net)}`;
-    valInp.value=net.toFixed(2);
+    valInp.value=(opts.target!=null?opts.target:net).toFixed(2);
     valInp.focus();valInp.select();
     recompute();
-  }).catch(()=>{liveRow.textContent=`Current ledger balance: ${fmtF(net)} (cached)`;valInp.value=net.toFixed(2);recompute()});
+  }).catch(()=>{liveRow.textContent=`Current ledger balance: ${fmtF(net)} (cached)`;valInp.value=(opts.target!=null?opts.target:net).toFixed(2);recompute()});
 
   saveBtn.addEventListener("click",async()=>{
     const target=parseFloat(valInp.value);if(isNaN(target))return;

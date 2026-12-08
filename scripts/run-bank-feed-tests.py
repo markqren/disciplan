@@ -9,6 +9,8 @@ Then confirms the tables still don't exist (nothing persisted).
   python3 scripts/run-bank-feed-tests.py           # fixture tests
   python3 scripts/run-bank-feed-tests.py --live    # migration alone + bank_feed_state('mark') on live data
   python3 scripts/run-bank-feed-tests.py --apply   # real apply + schema_migrations row (only on Mark's "apply it")
+  python3 scripts/run-bank-feed-tests.py --diag        # FEA-129D diagnostics tests (rollback only)
+  python3 scripts/run-bank-feed-tests.py --apply-diag  # real apply of the diagnostics migration (only on "apply it")
 """
 import json
 import pathlib
@@ -21,6 +23,8 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent
 MIGRATION = ROOT / "supabase/migrations/20261207163000_bank_feed.sql"
 FIXTURES = ROOT / "supabase/tests/bank_feed/fixtures.json"
 TESTS = ROOT / "supabase/tests/bank_feed/bank_feed_test.sql"
+DIAG_MIGRATION = ROOT / "supabase/migrations/20261207214500_bank_feed_diagnostics.sql"
+DIAG_TESTS = ROOT / "supabase/tests/bank_feed/diagnostics_test.sql"
 API = "https://api.supabase.com/v1/projects/mjuannepfodstbsxweuc/database/query"
 
 
@@ -64,7 +68,43 @@ def apply():
     sys.exit(0 if status == 201 or status == 200 else 1)
 
 
+def diag():
+    sql = "BEGIN;\n" + DIAG_MIGRATION.read_text() + "\n" + DIAG_TESTS.read_text()
+    status, body = query(sql)
+    msg = body.get("message", "") if isinstance(body, dict) else json.dumps(body)
+    passed = "BANK_FEED_DIAG_TESTS_PASSED" in msg
+    print(("PASS: " if passed else "FAIL: ") + msg.split("ERROR:", 1)[-1].strip()[:4000])
+    _, check = query("select to_regprocedure('disciplan.bank_feed_diagnostics(bigint)') is null as not_persisted")
+    persisted = not (isinstance(check, list) and check and check[0].get("not_persisted"))
+    print("nothing persisted" if not persisted else "note: bank_feed_diagnostics exists on live (already applied)")
+    sys.exit(0 if passed else 1)
+
+
+def apply_diag():
+    body = DIAG_MIGRATION.read_text()
+    version, name = DIAG_MIGRATION.stem.split("_", 1)
+    assert "$mig$" not in body
+    status, res = query(
+        "BEGIN;\n" + body + "\n"
+        "INSERT INTO supabase_migrations.schema_migrations (version, name, statements) "
+        f"VALUES ('{version}', '{name}', ARRAY[$mig${body}$mig$]) ON CONFLICT (version) DO NOTHING;\n"
+        "COMMIT;")
+    print("apply:", status, json.dumps(res)[:600])
+    _, check = query(f"""select json_build_object(
+      'function', to_regprocedure('disciplan.bank_feed_diagnostics(bigint)') is not null,
+      'authenticated_can_execute', has_function_privilege('authenticated', 'disciplan.bank_feed_diagnostics(bigint)', 'EXECUTE'),
+      'anon_can_execute', has_function_privilege('anon', 'disciplan.bank_feed_diagnostics(bigint)', 'EXECUTE'),
+      'migration_row', (select version || ' ' || name from supabase_migrations.schema_migrations where version = '{version}'),
+      'diagnostics', (select json_agg(disciplan.bank_feed_diagnostics(id)->'current') from disciplan.bank_account_map))""")
+    print(json.dumps(check, indent=1)[:3000])
+    sys.exit(0 if status in (200, 201) else 1)
+
+
 def main():
+    if "--apply-diag" in sys.argv:
+        return apply_diag()
+    if "--diag" in sys.argv:
+        return diag()
     if "--apply" in sys.argv:
         return apply()
     live = "--live" in sys.argv

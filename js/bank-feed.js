@@ -153,10 +153,12 @@ async function bankFeedAccounts(){
   const qs=writeOwnerQS();
   const[maps,waiting]=await Promise.all([
     sb(`bank_account_map?is_active=eq.true&select=id,payment_type,profile,name,mask,balance_kind,owner${qs}`),
-    sb(`bank_feed_txns?status=eq.waiting&select=account_map_id${qs}`)
+    sb(`bank_feed_txns?status=eq.waiting&select=account_map_id,amount${qs}`)
   ]);
-  const n={};(waiting||[]).forEach(w=>{n[w.account_map_id]=(n[w.account_map_id]||0)+1});
-  return(maps||[]).map(m=>({...m,waiting:n[m.id]||0})).sort((a,b)=>b.waiting-a.waiting||a.payment_type.localeCompare(b.payment_type));
+  const n={},impact={};
+  (waiting||[]).forEach(w=>{n[w.account_map_id]=(n[w.account_map_id]||0)+1;impact[w.account_map_id]=(impact[w.account_map_id]||0)-Number(w.amount)});
+  return(maps||[]).map(m=>({...m,waiting:n[m.id]||0,waitingImpact:Math.round((impact[m.id]||0)*100)/100}))
+    .sort((a,b)=>b.waiting-a.waiting||a.payment_type.localeCompare(b.payment_type));
 }
 
 async function refreshBankFeedBadge(){
@@ -413,6 +415,7 @@ function bankFeedSource(ui){
     acctSel.classList.toggle("hidden",accts.length<2);
     wrap.classList.remove("hidden");
     sync();
+    bankFeedStatuses(accts).then(sts=>{if(sts.length)ctl.append(bankFeedStatusLine(sts))}).catch(()=>{});
   });
   btn.addEventListener("click",async()=>{
     const a=accts.find(x=>String(x.id)===acctSel.value)||accts[0];
@@ -444,4 +447,189 @@ function bankFeedSource(ui){
 // Entry tab label suffix for waiting bank feed rows.
 function bankFeedTabLabel(id,label){
   return id==="entry"&&state.bankFeedWaiting>0?`${label} \u00b7 ${state.bankFeedWaiting}`:label;
+}
+
+// ---- Reconciliation (FEA-129D) ----
+
+// Same math as the RPC balance check, recomputed live:
+// gap = bank_equiv − (ledger now + waiting staged rows).
+function bankFeedStatusOf(acct,check,ledger){
+  const bank=check&&check.bank_equiv!=null?Number(check.bank_equiv):null;
+  const gap=bank==null?null:Math.round((bank-(ledger+(acct.waitingImpact||0)))*100)/100;
+  return{acct,bank,ledger,gap,asOf:check?check.as_of:null,checkedAt:check?check.created_at:null,
+    status:gap==null?"no_balance":Math.abs(gap)<0.01?"ok":"mismatch"};
+}
+
+function bankFeedStatusSummary(statuses){
+  const checked=statuses.filter(s=>s.status!=="no_balance");
+  const off=statuses.filter(s=>s.status==="mismatch").sort((a,b)=>Math.abs(b.gap)-Math.abs(a.gap));
+  return{total:statuses.length,match:checked.length-off.length,off};
+}
+
+async function bankFeedStatuses(accts){
+  accts=accts||await bankFeedAccounts();
+  if(!accts.length)return[];
+  const owners=[...new Set(accts.map(a=>a.owner))];
+  const[checks,...ledgers]=await Promise.all([
+    sb(`bank_balance_checks?select=account_map_id,bank_equiv,as_of,created_at&order=created_at.desc,id.desc&limit=200${writeOwnerQS()}`).catch(()=>[]),
+    ...owners.map(o=>sbRPC("get_ledger_balances_scoped",{p_owner:o,p_household_id:currentHousehold}).catch(()=>[]))
+  ]);
+  const latest={};(checks||[]).forEach(c=>{if(!latest[c.account_map_id])latest[c.account_map_id]=c});
+  const ledgerOf=(owner,pt)=>{const r=(ledgers[owners.indexOf(owner)]||[]).find(x=>x.payment_type===pt);return r?Number(r.net_balance):0};
+  return accts.map(a=>bankFeedStatusOf(a,latest[a.id],ledgerOf(a.owner,a.payment_type)));
+}
+
+function bankFeedAgo(ts){
+  if(!ts)return "never";
+  const m=Math.round((Date.now()-new Date(ts))/60000);
+  if(m<1)return "just now";
+  if(m<60)return m+"m ago";
+  if(m<48*60)return Math.round(m/60)+"h ago";
+  return Math.round(m/1440)+"d ago";
+}
+
+function bankFeedLocalDate(ts){
+  const d=new Date(ts);
+  return`${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,"0")}-${String(d.getDate()).padStart(2,"0")}`;
+}
+
+function bankFeedDotColor(status){return status==="ok"?"var(--g)":status==="mismatch"?"var(--y)":"rgba(255,255,255,0.25)"}
+
+// Import card: "4 accounts · 3 match · Chase Chequing off by $412.18 ›"
+function bankFeedStatusLine(statuses){
+  const s=bankFeedStatusSummary(statuses);
+  const line=h("div",{style:{fontSize:"11px",color:"rgba(255,255,255,0.45)"}});
+  if(!s.total)return line;
+  line.append(`${s.total} account${s.total===1?"":"s"} \u00b7 ${s.match} match`);
+  const worst=s.off[0];
+  const target=worst||statuses.find(x=>x.status==="no_balance")||statuses[0];
+  const link=h("span",{style:{cursor:"pointer",color:worst?"var(--y)":"rgba(255,255,255,0.55)"},onClick:()=>openBankFeedDiagnostics(target)},
+    worst?` \u00b7 ${worst.acct.payment_type} off by ${fmtF(Math.abs(worst.gap))}${s.off.length>1?` (+${s.off.length-1} more)`:""} \u203A`:" \u00b7 details \u203A");
+  line.append(link);
+  return line;
+}
+
+// Balance Sheet: dot + "Bank $X · Disciplan $Y · checked 2h ago" under each mapped account.
+async function decorateBankFeedBS(container){
+  let statuses;
+  try{statuses=await bankFeedStatuses()}catch(e){return}
+  for(const st of statuses){
+    const row=container.querySelector(`.acct-row[data-acct="${CSS.escape(st.acct.payment_type)}"]`);
+    if(!row||row.dataset.bankFeed)continue;
+    row.dataset.bankFeed="1";
+    const open=()=>openBankFeedDiagnostics(st);
+    const name=row.firstElementChild;
+    if(name)name.prepend(h("span",{title:"Bank feed status",style:{display:"inline-block",width:"7px",height:"7px",borderRadius:"50%",marginRight:"7px",verticalAlign:"1px",background:bankFeedDotColor(st.status),cursor:"pointer"},onClick:open}));
+    const sub=h("div",{class:"m",style:{fontSize:"10px",color:st.status==="mismatch"?"var(--y)":"rgba(255,255,255,0.3)",padding:"0 0 7px 14px",cursor:"pointer",lineHeight:"1.5"},onClick:open},
+      (st.bank==null?"Bank \u2014":"Bank "+fmtF(st.bank))+" \u00b7 Disciplan "+fmtF(st.ledger)
+      +(st.acct.waiting?` \u00b7 ${st.acct.waiting} to import`:"")
+      +(st.status==="mismatch"?" \u00b7 gap "+fmtF(st.gap):"")
+      +" \u00b7 checked "+bankFeedAgo(st.checkedAt));
+    row.after(sub);
+  }
+}
+
+function bankFeedTrendText(d){
+  const prev=(d.history||[]).slice(-2)[0];
+  if(d.trend==="no_check")return "No balance check yet. Ask Claude to sync Disciplan.";
+  if(d.trend==="first")return "First balance check for this account.";
+  if(d.trend==="stable")return `Gap unchanged since the previous sync, so it most likely predates the feed (feed starts ${fmtD(d.account.feed_start_date)}).`;
+  return `Gap changed since the previous sync (was ${fmtF(Number(prev&&prev.gap)||0)}), so something new happened.`;
+}
+
+async function openBankFeedDiagnostics(st){
+  const acct=st.acct;
+  const body=h("div",{style:{fontSize:"12px"}});
+  const sheet=openSheet({title:`${acct.payment_type}${acct.mask?" \u00b7\u00b7"+acct.mask:""}`,body,maxWidth:"560px"});
+  const reload=async()=>{
+    body.innerHTML="";
+    body.append(h("div",{style:{color:"rgba(255,255,255,0.4)"}},"Loading diagnostics..."));
+    let d=null,err=null;
+    try{d=await sbRPC("bank_feed_diagnostics",{p_account_map_id:acct.id})}catch(e){err=e}
+    body.innerHTML="";
+    renderBankFeedDiagnostics(body,st,d,err,{reload,close:sheet.close});
+  };
+  reload();
+}
+
+function renderBankFeedDiagnostics(body,st,d,err,ctl){
+  const acct=st.acct;
+  const cur=d&&d.ok?d.current:{bank_equiv:st.bank,ledger_balance:st.ledger,unimported_impact:acct.waitingImpact,gap:st.gap,status:st.status,as_of:st.asOf,checked_at:st.checkedAt};
+  const gap=cur.gap==null?null:Number(cur.gap);
+  const muted="rgba(255,255,255,0.4)";
+  const kv=(k,v,color)=>{const r=h("div",{style:{display:"flex",justifyContent:"space-between",gap:"12px",padding:"3px 0"}});r.append(h("span",{style:{color:muted}},k),h("span",{class:"m",style:{color:color||"rgba(255,255,255,0.8)"}},v));return r};
+  body.append(
+    kv("Bank",cur.bank_equiv==null?"\u2014":fmtF(Number(cur.bank_equiv))),
+    kv("Disciplan now",fmtF(Number(cur.ledger_balance)||0)),
+    kv("Waiting to import",fmtF(Number(cur.unimported_impact)||0)),
+    kv("Gap",gap==null?"\u2014":fmtF(gap),bankFeedDotColor(cur.status)));
+  body.append(h("div",{style:{color:muted,fontSize:"11px",margin:"4px 0 12px"}},
+    (cur.as_of?"Bank balance as of "+fmtD(bankFeedLocalDate(cur.as_of))+" \u00b7 ":"")+"checked "+bankFeedAgo(cur.checked_at)));
+  if(!d||!d.ok){
+    body.append(h("div",{style:{color:"var(--y)"}},err&&/404|PGRST202|bank_feed_diagnostics/.test(String(err.message))?"Detailed diagnostics need the FEA-129D migration, which isn't applied yet.":"Could not load diagnostics: "+((err&&err.message)||(d&&d.error)||"unknown error")));
+    return;
+  }
+  body.append(h("div",{style:{marginBottom:"12px",color:"rgba(255,255,255,0.65)"}},bankFeedTrendText(d)));
+
+  const act=(label,fn,color)=>h("button",{type:"button",class:"pg-btn",style:{fontSize:"10px",padding:"1px 7px",flexShrink:"0",color:color||"rgba(255,255,255,0.7)"},onClick:async e=>{
+    e.target.disabled=true;
+    try{await fn()}catch(x){alert(x.message);e.target.disabled=false}
+  }},label);
+  const restore=id=>sb(`bank_feed_txns?id=eq.${id}`,{method:"PATCH",headers:{"Prefer":"return=minimal"},body:JSON.stringify({status:"waiting",dismissed_at:null,resolved_at:null})}).then(()=>{refreshBankFeedBadge();ctl.reload()});
+  const reviewAgain=id=>sb(`bank_feed_txns?id=eq.${id}`,{method:"PATCH",headers:{"Prefer":"return=minimal"},body:JSON.stringify({status:"waiting",txn_id:null,cover_reason:null,review_flag:"possible_duplicate",resolved_at:null})}).then(()=>{refreshBankFeedBadge();ctl.reload()});
+  const openTxn=async id=>{
+    const rows=await sb(`transactions?id=eq.${id}&select=*`);
+    if(!rows||!rows.length)throw new Error("Transaction not found.");
+    ctl.close();
+    openLedgerEditModal(rows[0],()=>{dcClearAll();renderContent()});
+  };
+  const actionFor=(kind,id)=>kind==="dismissed"?act("Restore",()=>restore(id),"var(--g)"):kind==="covered"?act("Review again",()=>reviewAgain(id)):act("Open",()=>openTxn(id),"var(--b)");
+
+  const item=(date,label,amount,extra,highlight,button)=>{
+    const r=h("div",{style:{display:"flex",gap:"8px",alignItems:"center",padding:"4px 6px",borderBottom:"1px solid rgba(255,255,255,0.04)",borderLeft:highlight?"3px solid var(--y)":"3px solid transparent",color:"rgba(255,255,255,0.65)"}});
+    const mid=h("div",{style:{flex:"1",minWidth:"0"}});
+    mid.append(h("div",{style:{overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap"}},label||""));
+    if(extra)mid.append(h("div",{style:{fontSize:"10px",color:muted,overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap"}},extra));
+    r.append(h("span",{class:"m",style:{whiteSpace:"nowrap",fontSize:"11px"}},fmtD(date)),mid,h("span",{class:"m",style:{whiteSpace:"nowrap"}},fmtF(Number(amount))));
+    if(button)r.append(button);
+    return r;
+  };
+  const section=(title,rows,open)=>{
+    if(!rows.length)return;
+    const det=h("details",{style:{marginBottom:"10px"}});
+    if(open)det.open=true;
+    det.append(h("summary",{style:{cursor:"pointer",color:"rgba(255,255,255,0.7)",padding:"4px 0"}},title));
+    rows.forEach(r=>det.append(r));
+    body.append(det);
+  };
+
+  if(d.matches&&d.matches.length){
+    section(`Could explain the gap (${d.matches.length})`,d.matches.map(mt=>{
+      const box=h("div",{style:{padding:"6px 0",borderBottom:"1px solid rgba(255,255,255,0.06)"}});
+      box.append(h("div",{style:{fontSize:"10px",color:muted,marginBottom:"2px"}},(mt.size===1?"One row":"Two rows")+" accounting for the "+fmtF(Number(mt.total))+" gap"));
+      mt.items.forEach(it=>box.append(item(it.date,it.label,it.kind==="ledger_only"?it.explains:-it.explains,it.kind==="ledger_only"?"In Disciplan, not at the bank":it.kind==="dismissed"?"At the bank, dismissed in review":"At the bank, matched to an existing row",true,actionFor(it.kind,it.id))));
+      return box;
+    }),true);
+  }else if(gap!=null&&Math.abs(gap)>=0.01){
+    body.append(h("div",{style:{color:muted,marginBottom:"10px"}},"No single row or pair of rows adds up to the gap."));
+  }
+  section(`Waiting to import (${d.waiting.length})`,d.waiting.map(r=>item(r.date,r.name,r.amount,r.review_flag==="waiting_card_import"?"Card payment waiting for the card import":r.review_flag==="possible_duplicate"?"Possible duplicate":null,false,null)));
+  section(`Dismissed (${d.dismissed.length})`,d.dismissed.map(r=>item(r.date,r.name,r.amount,"Dismissed in review",r.equals_gap,actionFor("dismissed",r.id))),d.dismissed.some(r=>r.equals_gap));
+  section(`In Disciplan, not at the bank (${d.ledger_only.length})`,d.ledger_only.map(r=>item(r.date,r.description,r.amount_usd,[r.after_sync?"After the last sync":null,r.import_batch||"Manual entry"].filter(Boolean).join(" \u00b7 "),r.equals_gap,actionFor("ledger_only",r.id))),d.ledger_only.some(r=>r.equals_gap));
+  section(`Matched to existing rows (${d.covered.length})`,d.covered.map(r=>item(r.date,r.name,r.amount,(r.cover_reason||"").replace(/^review_skip:/,"Skipped in review: ").replace(/_/g," "),r.equals_gap,actionFor("covered",r.id))),d.covered.some(r=>r.equals_gap));
+  if(d.history&&d.history.length>1){
+    section(`Gap history (${d.history.length} syncs)`,d.history.slice().reverse().map(c=>{
+      const r=h("div",{class:"m",style:{display:"flex",justifyContent:"space-between",padding:"2px 0",fontSize:"11px",color:"rgba(255,255,255,0.55)"}});
+      r.append(h("span",{},fmtD(bankFeedLocalDate(c.created_at))),h("span",{style:{color:c.status==="ok"?"var(--g)":"var(--y)"}},c.gap==null?"\u2014":fmtF(Number(c.gap))));
+      return r;
+    }));
+  }
+  const adj=(d.suggestions||[]).find(s=>s.action==="adjustment");
+  if(adj){
+    const btn=h("button",{type:"button",class:"btn",style:{marginTop:"8px",background:"rgba(242,204,143,0.12)",color:"#F2CC8F"},onClick:()=>{
+      ctl.close();
+      showBalanceAdjustment(acct.payment_type,acct.balance_kind==="asset",Number(cur.ledger_balance)||0,{target:Number(adj.target)});
+    }},`Balance adjustment: set Disciplan to ${fmtF(Number(adj.target))}`);
+    body.append(btn,h("div",{style:{fontSize:"10px",color:muted,marginTop:"4px"}},"Only after checking the rows above. Sets Disciplan to the bank balance minus the rows still waiting."));
+  }
 }

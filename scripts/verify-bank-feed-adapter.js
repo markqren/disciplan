@@ -129,5 +129,18 @@ check("skipped by Mark -> dismissed",w.status==="dismissed");
 check("card payment waiting on card import stays waiting",wb({_status:"skipped",_feedAutoSkip:true,_ccMissing:true})===null);
 check("pending stays waiting",wb({_status:"pending"})===null);
 
+console.log("reconciliation status");
+let st=call("bankFeedStatusOf",{payment_type:"AMEX Rose Gold",waitingImpact:119.16},{bank_equiv:"-1509.97",as_of:"2026-12-08T04:16:39Z"},-1629.13);
+check("Amex live: ledger + waiting = bank -> ok",st.status==="ok"&&st.gap===0,st);
+st=call("bankFeedStatusOf",{payment_type:"Chase Chequing",waitingImpact:0},{bank_equiv:"5000.00"},4587.82);
+check("checking off by 412.18 -> mismatch",st.status==="mismatch"&&st.gap===412.18,st);
+check("no balance check -> no_balance",call("bankFeedStatusOf",{payment_type:"X",waitingImpact:0},undefined,10).status==="no_balance");
+const sum=call("bankFeedStatusSummary",[
+  call("bankFeedStatusOf",{payment_type:"A",waitingImpact:0},{bank_equiv:1},1),
+  call("bankFeedStatusOf",{payment_type:"B",waitingImpact:0},{bank_equiv:5},1),
+  call("bankFeedStatusOf",{payment_type:"C",waitingImpact:0},{bank_equiv:500},1),
+  call("bankFeedStatusOf",{payment_type:"D",waitingImpact:0},undefined,1)]);
+check("summary: 4 accounts, 1 match, worst first",sum.total===4&&sum.match===1&&sum.off.length===2&&sum.off[0].acct.payment_type==="C",sum);
+
 console.log(`\n${pass} passed, ${fail} failed`);
 process.exit(fail?1:0);
