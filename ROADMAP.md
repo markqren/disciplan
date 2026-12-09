@@ -10,6 +10,18 @@
 
 ### v3.4 — Dec 9, 2026
 
+#### v3.4.1
+<sub>Several tags per transaction, and HealthEquity FSA and HSA as real accounts</sub>
+
+##### Features
+- **Multiple tags per transaction** — A transaction can carry any number of tags (`transactions.tags`, a text array; the old `tag` column mirrors the first tag through a trigger, so views, the health check and Edge Functions keep working). Every tag input (Entry, ledger edit, import review and the one-at-a-time flow, email, payslip and Splitwise imports, bulk tags) takes comma-separated tags, with autocomplete for the tag being typed. A row counts at its full amount in every tag it carries, each with its own date window. Batch edit adds tags to each row; the ledger tag filter, Tags tab detail and tag delete work on any row carrying the tag; rows show one chip per tag; export, copy, cashback, reimbursement and household-share rows keep all tags. Migration tested rollback-only: tag summaries unchanged, japan $6,163.37. (~30,000 tokens)
+- **Bank feed hands off to the next account** — Saving an account's last waiting rows (or marking its skipped rows handled) asks whether to review the next account with new rows, and loads it in one tap. (~3,000 tokens)
+- **HealthEquity FSA and HSA accounts** — Payslip FSA deposits now post to a HealthEquity FSA account instead of the Transfer "FSA 2026" sub-ledger, and the HSA's cash side (deposits, employer gifts, claims, transfers to HSA Invest) moved from the Transfer "HSA" sub-ledger to HealthEquity HSA. Both show under Cash & Equivalents ($623.26 and $567.50); HSA Invest is unchanged. (~4,000 tokens)
+
+##### Fixes
+- **View in Ledger after an import** — Filters to the imported account as well as its dates. (~1,000 tokens)
+- **Balance Sheet bank feed line** — Shows only the bank balance and when it was last checked, on the account's own row (two lines on a phone); the duplicate Disciplan amount is gone. (~1,500 tokens)
+
 #### v3.4.0
 <sub>Review imported transactions on your phone, one at a time</sub>
 
