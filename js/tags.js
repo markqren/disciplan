@@ -135,7 +135,7 @@ async function renderTags(el){
 
 async function showTagDetail(tag){
   const existing=document.querySelector(".modal-bg");if(existing)existing.remove();
-  const txns=await sb(`transactions?tag=eq.${encodeURIComponent(tag.name)}&category_id=neq.income&category_id=neq.investment&category_id=neq.adjustment&order=date.desc`+ownerQS());
+  const txns=await sb(`transactions?${tagsFilterQS(tag.name)}&category_id=neq.income&category_id=neq.investment&category_id=neq.adjustment&order=date.desc`+ownerQS());
   const cats={};let total=0;
   const ownerTotals={};
   const txnAccruals=[];
@@ -265,7 +265,12 @@ async function showTagDetail(tag){
       if(delTimer)clearTimeout(delTimer);
       delBtn.disabled=true;delBtn.textContent="Deleting...";
       try{
-        await sb(`transactions?tag=eq.${encodeURIComponent(tag.name)}`,{method:"PATCH",headers:{Prefer:"return=minimal"},body:JSON.stringify({tag:""})});
+        const carrying=await sb(`transactions?${tagsFilterQS(tag.name)}&select=id,tag,tags`);
+        const byRest={};
+        for(const t of carrying){const k=JSON.stringify(txnTags(t).filter(x=>x!==tag.name));(byRest[k]||(byRest[k]=[])).push(t.id)}
+        for(const[k,ids]of Object.entries(byRest)){
+          for(let i=0;i<ids.length;i+=200)await sb(`transactions?id=in.(${ids.slice(i,i+200).join(",")})`,{method:"PATCH",headers:{Prefer:"return=minimal"},body:JSON.stringify({tags:JSON.parse(k)})});
+        }
         await sb(`tags?name=eq.${encodeURIComponent(tag.name)}`,{method:"DELETE",headers:{Prefer:"return=minimal"}});
         dcInvalidateTxns();
         bg.remove();

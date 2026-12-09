@@ -106,9 +106,9 @@ function applyBankFeedHints(candidates,tagNames,linkInfo){
     c.service_days=daysInclusive(c.service_start,c.service_end);
     c.daily_cost=Math.round(c.amount_usd/c.service_days*1e6)/1e6;
     const t=String(hn.tag||"").toLowerCase().trim();
-    if(t&&!c.tag&&(tagNames.has(t)||hn.tag_meta)){
-      c.tag=t;
-      if(!tagNames.has(t))c._tagMeta=hn.tag_meta;
+    if(t&&(tagNames.has(t)||hn.tag_meta)&&!parseTags((c.tag||"").toLowerCase()).includes(t)){
+      c.tag=fmtTags(parseTags(c.tag).concat(t));
+      if(!tagNames.has(t))c._tagMeta=Object.assign({},hn.tag_meta,{name:t});
     }
     const lid=hn.link&&Number(hn.link.txn_id);
     if(lid&&linkInfo&&linkInfo[lid]){

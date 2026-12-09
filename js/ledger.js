@@ -84,7 +84,7 @@ function openLedgerEditModal(txn,onSaved){
   const mPt=h("select",{class:"inp",onChange:()=>{mCreditRow.style.display=mPt.value==="Transfer"?"grid":"none"}});
   fillPtSelect(mPt,{selected:txn.payment_type,keep:["Transfer"]});
   acctLabelsReady().then(()=>fillPtSelect(mPt,{selected:txn.payment_type,keep:["Transfer"]}));
-  const mTag=attachTagSuggestions(h("input",{class:"inp",type:"text",value:txn.tag||""}));
+  const mTag=attachTagSuggestions(h("input",{class:"inp",type:"text",value:fmtTags(txnTags(txn)),placeholder:"e.g. japan, honeymoon"}));
 
   // Accrual preview
   const previewEl=h("div",{class:"preview hidden"});
@@ -121,21 +121,21 @@ function openLedgerEditModal(txn,onSaved){
     const orig=Math.round(parseFloat(mAmt.value)*100)/100;
     const amt=cur==="USD"?orig:Math.round(orig*fx*100)/100;
     const dc=Math.round(amt/sdays*1e6)/1e6;
-    const tagVal=(mTag.value||"").toLowerCase().trim();
+    const tagVals=parseTags((mTag.value||"").toLowerCase());
     const prev={date:txn.date,description:txn.description,category_id:txn.category_id,
       amount_usd:txn.amount_usd,original_amount:txn.original_amount,
       currency:txn.currency,fx_rate:txn.fx_rate,
       service_start:txn.service_start,service_end:txn.service_end,
       service_days:txn.service_days,daily_cost:txn.daily_cost,
-      payment_type:txn.payment_type,tag:txn.tag,is_subscription:txn.is_subscription||false,credit:txn.credit||""};
+      payment_type:txn.payment_type,tags:txnTags(txn),is_subscription:txn.is_subscription||false,credit:txn.credit||""};
     try{
-      if(tagVal)await ensureTagExists(tagVal);
+      await ensureTagsExist(tagVals);
       await sb(`transactions?id=eq.${txn.id}`,{method:"PATCH",headers:{"Prefer":"return=representation"},body:JSON.stringify({
         date:mDate.value,description:mDesc.value,category_id:mCat.value,
         amount_usd:amt,original_amount:orig,currency:cur,fx_rate:fx,
         service_start:mSs.value,service_end:mSe.value,
         service_days:sdays,daily_cost:dc,
-        payment_type:mPt.value,tag:tagVal,
+        payment_type:mPt.value,tags:tagVals,
         is_subscription:mSubChk.checked,
         credit:mPt.value==="Transfer"?mCredit.getValue():""
       })});
@@ -324,7 +324,7 @@ function openLedgerEditModal(txn,onSaved){
           description:item,
           category_id:cbCategory,original_amount:amt,currency:"USD",fx_rate:1,
           amount_usd:amt,payment_type:cbPaymentType,
-          tag:(txn.tag||"").toLowerCase().trim(),
+          tags:parseTags(txnTags(txn).map(t=>t.toLowerCase())),
           daily_cost:dc,service_days:serviceDays,credit:""
         };
         const result=await sb("transactions",{method:"POST",headers:{"Prefer":"return=representation"},body:JSON.stringify(newTxn)});
@@ -413,10 +413,10 @@ function openLedgerEditModal(txn,onSaved){
       .catch(()=>{cbLoadFailed=true;mCbLabel.title="Could not load cashback status"});
   }
   if(mobileLayout){
-    modal.append(mRow(mField("Payment Account",mPt),mField("Tag",mTag)));
+    modal.append(mRow(mField("Payment Account",mPt),mField("Tags",mTag)));
     Object.assign(mSubWrap.style,{flexDirection:"row",justifyContent:"flex-start",gap:"18px",marginBottom:"14px"});
     modal.append(mSubWrap);
-  }else modal.append(mRow(mField("Payment Account",mPt),mField("Tag",mTag),mSubWrap));
+  }else modal.append(mRow(mField("Payment Account",mPt),mField("Tags",mTag),mSubWrap));
   modal.append(mCreditRow);
   modal.append(previewEl);
 
@@ -569,17 +569,17 @@ function openBatchEditModal(txns,onDone){
   fillBPt();
   acctLabelsReady().then(fillBPt);
 
-  const bTag=attachTagSuggestions(h("input",{class:"inp",type:"text",placeholder:"no change"}));
+  const bTag=attachTagSuggestions(h("input",{class:"inp",type:"text",placeholder:"add to each (no change)"}));
   const bTagClear=h("label",{style:{fontSize:"11px",color:"rgba(255,255,255,0.4)",display:"flex",alignItems:"center",gap:"4px",marginTop:"4px"}});
   const bTagClearChk=h("input",{type:"checkbox"});
-  bTagClear.append(bTagClearChk,document.createTextNode("Clear tag"));
+  bTagClear.append(bTagClearChk,document.createTextNode("Clear all tags"));
 
   const bDate=h("input",{class:"inp",type:"date"});
   const bSs=h("input",{class:"inp",type:"date"});
   const bSe=h("input",{class:"inp",type:"date"});
 
   modal.append(mRow(mField("Category",bCat),mField("Payment Type",bPt)));
-  const tagField=h("div");tagField.append(h("label",{class:"lbl"},"Tag"));tagField.append(bTag);tagField.append(bTagClear);
+  const tagField=h("div");tagField.append(h("label",{class:"lbl"},"Add Tags"));tagField.append(bTag);tagField.append(bTagClear);
   modal.append(mRow(tagField,mField("Date",bDate)));
   modal.append(mRow(mField("Service Start",bSs),mField("Service End",bSe)));
 
@@ -594,24 +594,27 @@ function openBatchEditModal(txns,onDone){
       if(bCat.value)patch.category_id=bCat.value;
       if(bPt.value)patch.payment_type=bPt.value;
       if(bDate.value)patch.date=bDate.value;
-      const tagVal=bTag.value.trim().toLowerCase();
-      if(bTagClearChk.checked)patch.tag="";
-      else if(tagVal){await ensureTagExists(tagVal);patch.tag=tagVal}
+      const addTags=bTagClearChk.checked?[]:parseTags(bTag.value.toLowerCase());
+      if(bTagClearChk.checked)patch.tags=[];
+      else await ensureTagsExist(addTags);
 
       const needsRecalc=bSs.value||bSe.value;
       const ids=txns.map(t=>t.id);
       const patchKeys=Object.keys(patch).concat(needsRecalc?["service_start","service_end","service_days","daily_cost"]:[]);
-      const prevStates=txns.map(t=>{const p={id:t.id};patchKeys.forEach(k=>{if(t[k]!==undefined)p[k]=t[k]});return p});
+      const prevStates=txns.map(t=>{const p={id:t.id};patchKeys.forEach(k=>{if(t[k]!==undefined)p[k]=t[k]});if(addTags.length)p.tags=txnTags(t);return p});
 
-      if(needsRecalc){
+      if(needsRecalc||addTags.length){
         for(const t of txns){
           const tPatch={...patch};
-          const ss=bSs.value||t.service_start;
-          const se=bSe.value||t.service_end;
-          tPatch.service_start=ss;tPatch.service_end=se;
-          const days=daysInclusive(ss,se);
-          tPatch.service_days=days;
-          tPatch.daily_cost=Math.round(t.amount_usd/days*1e6)/1e6;
+          if(addTags.length)tPatch.tags=parseTags(txnTags(t).concat(addTags));
+          if(needsRecalc){
+            const ss=bSs.value||t.service_start;
+            const se=bSe.value||t.service_end;
+            tPatch.service_start=ss;tPatch.service_end=se;
+            const days=daysInclusive(ss,se);
+            tPatch.service_days=days;
+            tPatch.daily_cost=Math.round(t.amount_usd/days*1e6)/1e6;
+          }
           await sb(`transactions?id=eq.${t.id}`,{method:"PATCH",headers:{"Prefer":"return=representation"},body:JSON.stringify(tPatch)});
         }
       }else if(Object.keys(patch).length>0){
@@ -684,14 +687,14 @@ function openPasteModal(onDone){
       const amtUsd=parseFloat(cols[7])||origAmt;
       const pt=(cols[8]||"").trim()||"Chase Sapphire";
       const credit=(cols[9]||"").trim();
-      const tag=(cols[10]||"").trim().toLowerCase();
+      const tags=parseTags((cols[10]||"").toLowerCase());
       // Compute service_days and daily_cost
       const d0=new Date(ss),d1=new Date(se);
       const sDays=isNaN(d0)||isNaN(d1)?1:Math.max(1,Math.round((d1-d0)/(864e5))+1);
       const dc=amtUsd/sDays;
       return{date,service_start:ss,service_end:se,description:desc,category_id:catId,
         original_amount:origAmt,currency,amount_usd:Math.round(amtUsd*100)/100,
-        payment_type:pt,credit,tag,daily_cost:Math.round(dc*1e6)/1e6,service_days:sDays,_catDisplay:cols[4]||""};
+        payment_type:pt,credit,tags,daily_cost:Math.round(dc*1e6)/1e6,service_days:sDays,_catDisplay:cols[4]||""};
     }).filter(r=>r.date&&r.description&&r.amount_usd);
   }
 
@@ -702,11 +705,11 @@ function openPasteModal(onDone){
     previewArea.append(h("div",{style:{fontSize:"12px",marginBottom:"8px"}},`${parsed.length} row${parsed.length>1?"s":""} parsed`));
     const wrap=h("div",{style:{maxHeight:"240px",overflow:"auto"}});
     const tbl=h("table",{class:"tbl",style:{fontSize:"11px"}});
-    tbl.innerHTML=`<thead><tr><th>Date</th><th>Description</th><th>Category</th><th style="text-align:right">Amount</th><th>Payment</th><th>Tag</th></tr></thead>`;
+    tbl.innerHTML=`<thead><tr><th>Date</th><th>Description</th><th>Category</th><th style="text-align:right">Amount</th><th>Payment</th><th>Tags</th></tr></thead>`;
     const tbody=h("tbody");
     parsed.forEach(r=>{
       const tr=h("tr");
-      tr.innerHTML=`<td>${r.date}</td><td>${r.description.length>40?r.description.slice(0,40)+"...":r.description}</td><td>${r._catDisplay}</td><td style="text-align:right">${fmtT(r.amount_usd)}</td><td>${r.payment_type}</td><td>${r.tag}</td>`;
+      tr.innerHTML=`<td>${r.date}</td><td>${r.description.length>40?r.description.slice(0,40)+"...":r.description}</td><td>${r._catDisplay}</td><td style="text-align:right">${fmtT(r.amount_usd)}</td><td>${r.payment_type}</td><td>${fmtTags(r.tags)}</td>`;
       tbody.append(tr);
     });
     tbl.append(tbody);
@@ -729,12 +732,11 @@ function openPasteModal(onDone){
         description:r.description,category_id:r.category_id,
         original_amount:r.original_amount,currency:r.currency,
         amount_usd:r.amount_usd,payment_type:r.payment_type,
-        credit:r.credit,tag:r.tag,daily_cost:r.daily_cost,
+        credit:r.credit,tags:r.tags,daily_cost:r.daily_cost,
         service_days:r.service_days,import_batch:batchId
       }));
       // Ensure tags exist
-      const uniqueTags=[...new Set(rows.map(r=>r.tag).filter(Boolean))];
-      for(const t of uniqueTags)await ensureTagExists(t);
+      await ensureTagsExist(rows.flatMap(r=>r.tags));
       await sb("transactions",{method:"POST",headers:{"Prefer":"return=representation"},body:JSON.stringify(rows)});
       state.txnCount+=rows.length;
       document.getElementById("dbStatus").textContent=`\u25CF ${state.txnCount.toLocaleString()} txns`;
@@ -819,7 +821,7 @@ async function renderLedger(el){
     const pMap={accommodation:"Entertainment",games:"Entertainment",groceries:"Food",restaurant:"Food",rent:"Home",furniture:"Home",clothes:"Personal",tech:"Personal"};
     const rows=currentTxns.filter(t=>selected.has(t.id));
     const lines=["Date\tService Start\tService End\tDescription\tCategory\tOriginal Amount\tCurrency\tAmount USD\tPayment Type\tCredit\tTags\tDaily Cost"];
-    for(const t of rows){const cat=pMap[t.category_id]||(t.category_id?t.category_id[0].toUpperCase()+t.category_id.slice(1):"");lines.push([t.date,t.service_start,t.service_end,'"'+t.description.replace(/"/g,'""')+'"',cat,t.original_amount,t.currency,t.amount_usd,t.payment_type,t.credit||"",t.tag||"",t.daily_cost].join("\t"))}
+    for(const t of rows){const cat=pMap[t.category_id]||(t.category_id?t.category_id[0].toUpperCase()+t.category_id.slice(1):"");lines.push([t.date,t.service_start,t.service_end,'"'+t.description.replace(/"/g,'""')+'"',cat,t.original_amount,t.currency,t.amount_usd,t.payment_type,t.credit||"",fmtTags(txnTags(t)),t.daily_cost].join("\t"))}
     try{await navigator.clipboard.writeText(lines.join("\n"));bbCopy.textContent="Copied!";setTimeout(()=>{bbCopy.textContent="\uD83D\uDCCB Copy"},1500)}catch(e){alert("Copy failed: "+e.message)}
   }},"\uD83D\uDCCB Copy");
   let bbDelTimer=null;
@@ -959,10 +961,10 @@ async function renderLedger(el){
     let q=`transactions?select=*&order=date.desc,id.desc&limit=${PS}&offset=${state.page*PS}`+ownerQS();
     if(f.cat)q+=`&category_id=eq.${f.cat}`;
     if(f.pt)q+=`&payment_type=eq.${encodeURIComponent(f.pt)}`;
-    if(f.tag)q+=`&tag=eq.${encodeURIComponent(f.tag)}`;
+    if(f.tag)q+="&"+tagsFilterQS(f.tag);
     if(f.dfrom)q+=`&date=gte.${f.dfrom}`;
     if(f.dto)q+=`&date=lte.${f.dto}`;
-    if(f.q){const eq=encodeURIComponent(f.q);let orParts=`description.ilike.*${eq}*,tag.ilike.*${eq}*,payment_type.ilike.*${eq}*,credit.ilike.*${eq}*`;const num=parseFloat(f.q);if(!isNaN(num)&&String(num)===f.q.trim())orParts+=`,amount_usd.eq.${num}`;q+=`&or=(${orParts})`}
+    if(f.q){const eq=encodeURIComponent(f.q);let orParts=`description.ilike.*${eq}*,tag.ilike.*${eq}*,payment_type.ilike.*${eq}*,credit.ilike.*${eq}*`;if(/^[\w-]+$/.test(f.q.trim()))orParts+=`,tags.cs.{${f.q.trim().toLowerCase()}}`;const num=parseFloat(f.q);if(!isNaN(num)&&String(num)===f.q.trim())orParts+=`,amount_usd.eq.${num}`;q+=`&or=(${orParts})`}
     const txns=await sb(q);
     const rawCount=txns.length;
     // Backfill missing linked group members from other pages. Scope to the active
@@ -1011,7 +1013,7 @@ async function renderLedger(el){
       const catS=Object.entries(catF).sort((a,b)=>b[1]-a[1]);
       const ptF={};members.forEach(m=>{if(m.payment_type)ptF[m.payment_type]=(ptF[m.payment_type]||0)+1});
       const ptS=Object.entries(ptF).sort((a,b)=>b[1]-a[1]);
-      const tagF={};members.forEach(m=>{if(m.tag)tagF[m.tag]=(tagF[m.tag]||0)+1});
+      const tagF={};members.forEach(m=>{for(const tg of txnTags(m))tagF[tg]=(tagF[tg]||0)+1});
       const tagS=Object.entries(tagF).sort((a,b)=>b[1]-a[1]);
       const ov=overrideMap[gid];
       groupSummaries[gid]={net,dateMax:dates[dates.length-1],
@@ -1070,7 +1072,7 @@ async function renderLedger(el){
         const l2=h("div",{class:"resp-card-line2"});
         l2.append(h("span",{class:"badge",style:{background:(CC[t.category_id]||"#666")+"22",color:CC[t.category_id]||"#888"}},t.category_id));
         if(t.payment_type)l2.append(h("span",{},t.payment_type));
-        if(t.tag)l2.append(h("span",{},t.tag));
+        if(txnTags(t).length)l2.append(h("span",{},fmtTags(txnTags(t))));
         if(t.service_start&&t.service_end&&t.service_start!==t.service_end)l2.append(h("span",{},`${fmtD(t.service_start)}\u2013${fmtD(t.service_end)}`));
         card.append(l2);
         if(!canWriteOwner(t.owner))return card;
@@ -1147,7 +1149,7 @@ async function renderLedger(el){
 
     const wrap=h("div",{style:{overflowX:"auto"}});
     const tbl=h("table");
-    tbl.innerHTML=`<thead><tr><th style="width:30px;padding:10px 4px;${selectMode?"":"display:none"}"><input type="checkbox" class="ldg-chk" id="ldgChkAll"></th><th>Date</th><th>Description</th><th>Category</th><th class="r">Amount</th><th class="hide-m">Payment</th><th class="hide-m">Service Period</th><th class="r hide-m">Daily Cost</th><th>Tag</th></tr></thead>`;
+    tbl.innerHTML=`<thead><tr><th style="width:30px;padding:10px 4px;${selectMode?"":"display:none"}"><input type="checkbox" class="ldg-chk" id="ldgChkAll"></th><th>Date</th><th>Description</th><th>Category</th><th class="r">Amount</th><th class="hide-m">Payment</th><th class="hide-m">Service Period</th><th class="r hide-m">Daily Cost</th><th>Tags</th></tr></thead>`;
     // Highlight helper: wraps matching substrings in styled spans
     const hq=f.q&&f.q.length>=2?f.q.toLowerCase():"";
     function hilite(text,el){if(!text){el.append(document.createTextNode(""));return}if(!hq){el.append(document.createTextNode(text));return}const low=text.toLowerCase();const idx=low.indexOf(hq);if(idx===-1){el.append(document.createTextNode(text));return}el.append(document.createTextNode(text.slice(0,idx)));el.append(h("span",{style:"background:rgba(242,204,143,0.25);border-radius:2px;padding:0 1px"},text.slice(idx,idx+hq.length)));el.append(document.createTextNode(text.slice(idx+hq.length)))}
@@ -1184,7 +1186,7 @@ async function renderLedger(el){
       const ptTd=h("td",{class:"hide-m",style:{color:indent?"rgba(255,255,255,0.3)":"rgba(255,255,255,0.4)",fontSize:"11px",whiteSpace:"nowrap"}});hilite(t.payment_type||"",ptTd);tr.append(ptTd);
       const spTd=h("td",{class:"m hide-m",style:{color:indent?"rgba(255,255,255,0.3)":"rgba(255,255,255,0.4)",whiteSpace:"nowrap"}});spTd.append(document.createTextNode(fmtD(t.service_start)+"\u2013"+fmtD(t.service_end)));if(t.service_days>1)spTd.append(h("span",{style:{marginLeft:"3px",color:"rgba(255,255,255,0.2)"}},`(${t.service_days}d)`));tr.append(spTd);
       tr.append(h("td",{class:"r m hide-m",style:{color:indent?"rgba(255,255,255,0.35)":"var(--g)"}},fmtF(t.daily_cost)));
-      const tagTd=h("td",{style:{color:"rgba(255,255,255,0.35)",fontSize:"11px"}});if(t.tag){const tagSpan=h("span",{style:{background:"rgba(255,255,255,0.06)",padding:"2px 7px",borderRadius:"4px",cursor:"pointer"},onClick:e=>{e.stopPropagation();state.tagDetail=t.tag;state.tab="tags";history.replaceState(null,null,"#tags");renderTabs();renderContent()}});hilite(t.tag,tagSpan);tagSpan.addEventListener("mouseenter",()=>tagSpan.style.background="rgba(74,111,165,0.2)");tagSpan.addEventListener("mouseleave",()=>tagSpan.style.background="rgba(255,255,255,0.06)");tagTd.append(tagSpan)}tr.append(tagTd);
+      const tagTd=h("td",{style:{color:"rgba(255,255,255,0.35)",fontSize:"11px"}});txnTags(t).forEach(tg=>{const tagSpan=h("span",{style:{background:"rgba(255,255,255,0.06)",padding:"2px 7px",borderRadius:"4px",cursor:"pointer",marginRight:"3px",whiteSpace:"nowrap",display:"inline-block",marginBottom:"2px"},onClick:e=>{e.stopPropagation();state.tagDetail=tg;state.tab="tags";history.replaceState(null,null,"#tags");renderTabs();renderContent()}});hilite(tg,tagSpan);tagSpan.addEventListener("mouseenter",()=>tagSpan.style.background="rgba(74,111,165,0.2)");tagSpan.addEventListener("mouseleave",()=>tagSpan.style.background="rgba(255,255,255,0.06)");tagTd.append(tagSpan)});tr.append(tagTd);
       return tr;
     }
     txns.forEach(t=>{

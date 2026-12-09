@@ -376,8 +376,30 @@ function fillCashAcctSelect(sel,selected,exclude){
   return sel.value;
 }
 
+// A transaction carries any number of tags (transactions.tags, text[]); the
+// legacy tag column mirrors tags[0]. Tag inputs take comma-separated names.
+function parseTags(v){
+  const seen=new Set(),out=[];
+  for(const raw of Array.isArray(v)?v:String(v||"").split(",")){
+    const t=String(raw||"").trim(),k=t.toLowerCase();
+    if(t&&!seen.has(k)){seen.add(k);out.push(t)}
+  }
+  return out;
+}
+function txnTags(t){
+  if(!t)return[];
+  if(Array.isArray(t.tags))return parseTags(t.tags.length?t.tags:t.tag);
+  return parseTags(t.tag);
+}
+function fmtTags(v){return parseTags(v).join(", ")}
+function tagsFilterQS(name){
+  return "tags=cs."+encodeURIComponent('{"'+String(name).replace(/["\\]/g,"\\$&")+'"}');
+}
+async function ensureTagsExist(tags,meta){for(const t of parseTags(tags))await ensureTagExists(t,meta)}
+
 // Shared tag autocomplete. Empty inputs show recent tags; typed text ranks
-// prefix matches before other substring matches.
+// prefix matches before other substring matches. Suggestions complete the
+// last comma-separated segment and skip tags already in the input.
 let _tagCatalogPromise=null;
 function invalidateTagCatalog(){_tagCatalogPromise=null}
 function tagCatalog(){
@@ -410,10 +432,15 @@ function attachTagSuggestions(input){
     const below=window.innerHeight-r.bottom-gap;
     menu.style.top=(below>=Math.min(menu.offsetHeight,220)?r.bottom+gap:Math.max(8,r.top-menu.offsetHeight-gap))+"px";
   }
+  function segments(){
+    const v=input.value||"",i=v.lastIndexOf(",");
+    return{head:i<0?"":v.slice(0,i+1),cur:(i<0?v:v.slice(i+1)).trim()};
+  }
   function choose(name){
     choosing=true;
     try{
-      input.value=name;
+      const{head}=segments();
+      input.value=head?head.trimEnd()+" "+name:name;
       input.dispatchEvent(new Event("input",{bubbles:true}));
       input.dispatchEvent(new Event("change",{bubbles:true}));
     }finally{choosing=false}
@@ -428,8 +455,9 @@ function attachTagSuggestions(input){
     options[active].scrollIntoView({block:"nearest"});
   }
   async function render(){
-    const seq=++renderSeq,q=(input.value||"").trim().toLowerCase();
-    const tags=await tagCatalog();
+    const seq=++renderSeq,{head,cur}=segments(),q=cur.toLowerCase();
+    const taken=new Set(parseTags(head).map(t=>t.toLowerCase()));
+    const tags=(await tagCatalog()).filter(t=>!taken.has((t.name||"").toLowerCase()));
     if(seq!==renderSeq||document.activeElement!==input)return;
     const matching=q
       ?tags.filter(t=>(t.name||"").toLowerCase().startsWith(q))

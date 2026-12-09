@@ -228,7 +228,7 @@ function renderImportReviewCards(container,candidates){
     if(c._isCCPayment){const f=c._ccPaymentPair&&c._ccPaymentPair.payment_type;bits.push(f?"from "+f:"pick checking account")}
     else if(c._isTransfer)bits.push(c._transferTo?(c.amount_usd<0?"from ":"to ")+c._transferTo:"pick account");
     else{const cat=CATS_LIST.find(x=>x.id===c.category_id);bits.push(cat?cat.l:"Uncategorized")}
-    if(c.tag)bits.push(c.tag);
+    if(c.tag)bits.push(fmtTags(c.tag));
     if(c._reimburse)bits.push(reimburseHint(c._reimburse));
     const need=(c._isCCPayment&&!(c._ccPaymentPair&&c._ccPaymentPair.payment_type))||(c._isTransfer&&!c._transferTo);
     main.append(l1,h("div",{class:"imp-card-l2"+(need?" need":"")},bits.join(" \u00b7 ")));
@@ -285,7 +285,7 @@ function renderReviewTable(container,candidates){
   const wrap=h("div",{style:{overflowX:"auto"}});
   const tbl=h("table");
   const thead=h("thead");
-  thead.innerHTML=`<tr><th style="width:36px"></th><th>Date</th><th>Description</th><th class="r">Amount</th><th>Category</th><th class="hide-m">Svc Period</th><th class="hide-m">Tag</th><th class="hide-m">Bank Cat</th></tr>`;
+  thead.innerHTML=`<tr><th style="width:36px"></th><th>Date</th><th>Description</th><th class="r">Amount</th><th>Category</th><th class="hide-m">Svc Period</th><th class="hide-m">Tags</th><th class="hide-m">Bank Cat</th></tr>`;
   tbl.append(thead);
   const tbody=h("tbody");
 
@@ -454,7 +454,7 @@ function buildImportEditForm(candidates,idx,hooks){
   fillPtSelect(mPt,{selected:c.payment_type,keep:["Transfer"]});
   acctLabelsReady().then(()=>fillPtSelect(mPt,{selected:c.payment_type,keep:["Transfer"]}));
   const ptField=uiField("Payment Account",mPt);
-  const mTag=attachTagSuggestions(h("input",{class:"inp",type:"text",value:c.tag||""}));
+  const mTag=attachTagSuggestions(h("input",{class:"inp",type:"text",value:c.tag||"",placeholder:"e.g. japan, honeymoon"}));
 
   // Card payments need the cash account that paid the bill; never inferred.
   let mFund=null;
@@ -641,7 +641,7 @@ function buildImportEditForm(candidates,idx,hooks){
   el.append(formGrid(1,uiField("Amount (USD)",mAmt)));
   const dc=formGrid(2,uiField("Date",mDate),uiField("Category",mCat));dc.classList.add("keep2");el.append(dc);
   const svc=formGrid(2,uiField("Service Start",mSs),seField);svc.classList.add("keep2");el.append(svc);
-  const pt=formGrid(2,ptField,uiField("Tag",mTag));pt.classList.add("keep2");el.append(pt);
+  const pt=formGrid(2,ptField,uiField("Tags",mTag));pt.classList.add("keep2");el.append(pt);
   if(mFund)el.append(formGrid(1,uiField("Paid From",mFund,{hint:"checking account that paid this card"})));
   el.append(cbRow,xferBlock,previewEl,linkSection);
   syncXfer();syncCb();updatePreview();
@@ -944,7 +944,7 @@ async function commitImport(candidates,opts){
     description:c.description,category_id:c.category_id,
     original_amount:c.original_amount,currency:c.currency,fx_rate:c.fx_rate,
     amount_usd:Math.round(c.amount_usd*100)/100,
-    payment_type:c.payment_type,tag:(c.tag||"").toLowerCase().trim(),
+    payment_type:c.payment_type,tags:parseTags((c.tag||"").toLowerCase()),
     daily_cost:c.daily_cost,service_days:c.service_days,credit:c.credit||"",
     import_batch:batchId,bank_description:c._rawDescription||null,bank_category:c._bankCategory||null,
     ai_original:c._aiOriginal||null
@@ -971,7 +971,7 @@ async function commitImport(candidates,opts){
           description:p.description,category_id:"financial",
           original_amount:p.amount,currency:c.currency,fx_rate:c.fx_rate,
           amount_usd:Math.round(p.amount*100)/100,
-          payment_type:p.payment_type,tag:(c.tag||"").toLowerCase().trim(),
+          payment_type:p.payment_type,tags:parseTags((c.tag||"").toLowerCase()),
           daily_cost:p.amount,service_days:1,credit:"",
           import_batch:batchId,bank_description:null,bank_category:null,ai_original:null
         });
@@ -992,13 +992,12 @@ async function commitImport(candidates,opts){
       description:c.description||c._rawDescription,category_id:"financial",
       original_amount:counterAmt,currency:c.currency,fx_rate:c.fx_rate,
       amount_usd:counterAmt,
-      payment_type:c._transferTo,tag:(c.tag||"").toLowerCase().trim(),
+      payment_type:c._transferTo,tags:parseTags((c.tag||"").toLowerCase()),
       daily_cost:counterAmt,service_days:1,credit:"",
       import_batch:batchId,bank_description:null,bank_category:null,ai_original:null
     });
   }
-  const uniqueTags=[...new Set(rows.map(r=>r.tag).filter(Boolean))];
-  for(const t of uniqueTags)await ensureTagExists(t,(valid.find(c=>c._tagMeta&&(c.tag||"").toLowerCase().trim()===t)||{})._tagMeta);
+  for(const t of parseTags(rows.flatMap(r=>r.tags)))await ensureTagExists(t,(valid.find(c=>c._tagMeta&&c._tagMeta.name===t)||{})._tagMeta);
   const inserted=await sb("transactions",{method:"POST",headers:{"Prefer":"return=representation"},body:JSON.stringify(rows)});
   state.txnCount+=rows.length;
   document.getElementById("dbStatus").textContent=`\u25CF ${state.txnCount.toLocaleString()} txns`;
@@ -1060,7 +1059,7 @@ async function commitImport(candidates,opts){
     }
     if(rent._splitRent&&!rent._reimburse){
       try{
-        const rentTxn={id:rentIns.id,date:rent.date,description:rent.description,category_id:rent.category_id,amount_usd:Math.round(rent.amount_usd*100)/100,service_start:rent.service_start,service_end:rent.service_end,transaction_group_id:rentIns.transaction_group_id||null,tag:rent.tag||""};
+        const rentTxn={id:rentIns.id,date:rent.date,description:rent.description,category_id:rent.category_id,amount_usd:Math.round(rent.amount_usd*100)/100,service_start:rent.service_start,service_end:rent.service_end,transaction_group_id:rentIns.transaction_group_id||null,tags:parseTags((rent.tag||"").toLowerCase())};
         const out=await createRentSplit(rentTxn,rent._splitRent,batchId);
         splitCount++;
         if(out&&out.pushed){
@@ -1074,7 +1073,7 @@ async function commitImport(candidates,opts){
     if(!c._reimburse)continue;
     const ins=inserted[i];if(!ins?.id)continue;
     try{
-      const txn={id:ins.id,date:c.date,description:c.description,category_id:c.category_id,amount_usd:Math.round(c.amount_usd*100)/100,service_start:c.service_start,service_end:c.service_end,transaction_group_id:ins.transaction_group_id||null,tag:c.tag||""};
+      const txn={id:ins.id,date:c.date,description:c.description,category_id:c.category_id,amount_usd:Math.round(c.amount_usd*100)/100,service_start:c.service_start,service_end:c.service_end,transaction_group_id:ins.transaction_group_id||null,tags:parseTags((c.tag||"").toLowerCase())};
       const out=await applyStagedReimbursement(txn,c._reimburse,batchId);
       splitCount++;
       if(out&&out.pushed){
@@ -1218,7 +1217,7 @@ function renderEmailReviewTable(container,candidates){
   const wrap=h("div",{style:{overflowX:"auto"}});
   const tbl=h("table");
   const thead=h("thead");
-  thead.innerHTML=`<tr><th style="width:36px"></th><th>Date</th><th class="hide-m">Source</th><th>Description</th><th class="r">Amount</th><th>Category</th><th class="hide-m">Payment</th><th class="hide-m">Tag</th></tr>`;
+  thead.innerHTML=`<tr><th style="width:36px"></th><th>Date</th><th class="hide-m">Source</th><th>Description</th><th class="r">Amount</th><th>Category</th><th class="hide-m">Payment</th><th class="hide-m">Tags</th></tr>`;
   tbl.append(thead);
   const tbody=h("tbody");
 
@@ -1475,7 +1474,7 @@ function openEmailEditModal(candidates,idx,reviewContainer){
   const mPt=h("select",{class:"inp"});
   fillPtSelect(mPt,{selected:c.payment_type,keep:["Transfer"]});
   acctLabelsReady().then(()=>fillPtSelect(mPt,{selected:c.payment_type,keep:["Transfer"]}));
-  const mTag=attachTagSuggestions(h("input",{class:"inp",type:"text",value:c.tag||""}));
+  const mTag=attachTagSuggestions(h("input",{class:"inp",type:"text",value:c.tag||"",placeholder:"e.g. japan, honeymoon"}));
 
   const emPreviewEl=h("div",{class:"preview hidden"});
   function emUpdatePreview(){
@@ -1592,7 +1591,7 @@ function openEmailEditModal(candidates,idx,reviewContainer){
   modal.append(mRow(mField("Category",mCat),mField("Amount (USD)",mAmt)));
   modal.append(mRow(mField("Service Start",mSs),emSeField));
   const emCbField=importCashbackField(c,mAmt);
-  modal.append(mRow(mField("Payment Account",mPt),mField("Tag",mTag),emCbField));
+  modal.append(mRow(mField("Payment Account",mPt),mField("Tags",mTag),emCbField));
   modal.append(emPreviewEl);
   modal.append(refSection);
   modal.append(linkSection);
@@ -1645,7 +1644,7 @@ function openPayslipEditModal(candidates,idx,reviewContainer,skippedPages){
   const mPt=h("select",{class:"inp"});
   fillPtSelect(mPt,{selected:c.payment_type,keep:["Transfer"]});
   acctLabelsReady().then(()=>fillPtSelect(mPt,{selected:c.payment_type,keep:["Transfer"]}));
-  const mTag=attachTagSuggestions(h("input",{class:"inp",type:"text",value:c.tag||""}));
+  const mTag=attachTagSuggestions(h("input",{class:"inp",type:"text",value:c.tag||"",placeholder:"e.g. japan, honeymoon"}));
 
   const psPreviewEl=h("div",{class:"preview hidden"});
   function psUpdatePreview(){
@@ -1700,7 +1699,7 @@ function openPayslipEditModal(candidates,idx,reviewContainer,skippedPages){
   modal.append(mRow(mField("Category",mCat),mField("Amount (USD)",mAmt)));
   modal.append(mRow(mField("Service Start",mSs),psSeField));
   const psCbField=importCashbackField(c,mAmt);
-  modal.append(mRow(mField("Payment Account",mPt),mField("Tag",mTag),psCbField));
+  modal.append(mRow(mField("Payment Account",mPt),mField("Tags",mTag),psCbField));
   modal.append(psPreviewEl);
   modal.append(refSection);
   modal.append(btnRow);
@@ -1721,12 +1720,11 @@ async function commitEmailImports(candidates){
     description:c.description,category_id:c.category_id,
     original_amount:c.original_amount||c.amount_usd,currency:c.currency||"USD",fx_rate:c.fx_rate||1,
     amount_usd:Math.round(c.amount_usd*100)/100,
-    payment_type:c.payment_type,tag:(c.tag||"").toLowerCase().trim(),
+    payment_type:c.payment_type,tags:parseTags((c.tag||"").toLowerCase()),
     daily_cost:c.daily_cost,service_days:c.service_days,credit:c.credit||"",
     import_batch:batchId
   }));
-  const uniqueTags=[...new Set(rows.map(r=>r.tag).filter(Boolean))];
-  for(const t of uniqueTags)await ensureTagExists(t);
+  await ensureTagsExist(rows.flatMap(r=>r.tags));
   const created=await sb("transactions",{method:"POST",headers:{"Prefer":"return=representation"},body:JSON.stringify(rows)});
   const now=new Date().toISOString();
   for(const c of valid){
@@ -1781,12 +1779,11 @@ async function commitPayslipImport(candidates){
     description:c.description,category_id:c.category_id,
     original_amount:c.amount_usd,currency:"USD",fx_rate:1,
     amount_usd:Math.round(c.amount_usd*100)/100,
-    payment_type:c.payment_type,tag:(c.tag||"").toLowerCase().trim(),
+    payment_type:c.payment_type,tags:parseTags((c.tag||"").toLowerCase()),
     daily_cost:c.daily_cost,service_days:c.service_days,credit:c.credit||"",
     import_batch:batchId
   }));
-  const uniqueTags=[...new Set(rows.map(r=>r.tag).filter(Boolean))];
-  for(const t of uniqueTags)await ensureTagExists(t);
+  await ensureTagsExist(rows.flatMap(r=>r.tags));
   const created=await sb("transactions",{method:"POST",headers:{"Prefer":"return=representation"},body:JSON.stringify(rows)});
   // Auto-link payslip groups by _group
   const groupMap={};

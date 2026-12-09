@@ -68,7 +68,7 @@ function renderEntry(el,opts){
   });
   const toRow=h("div",{style:{display:"none",gridTemplateColumns:"1fr 2fr",gap:"12px",marginBottom:"14px"}});
   toRow.append(field("To Account",toPtSel));
-  const tagInp=attachTagSuggestions(h("input",{class:"inp",type:"text",placeholder:"e.g., cozumel",onInput:e=>f.tag=e.target.value}));
+  const tagInp=attachTagSuggestions(h("input",{class:"inp",type:"text",placeholder:"e.g. cozumel, honeymoon",onInput:e=>f.tag=e.target.value}));
 
   const previewEl=h("div",{class:"preview hidden",id:"entryPreview"});
   function updatePreview(){
@@ -127,10 +127,10 @@ function renderEntry(el,opts){
       const usd=Math.round((f.cur==="USD"?orig:orig*fx)*100)/100;
       submitBtn.textContent="Saving...";
       try{
-        const tagVal=f.tag.toLowerCase().trim();
-        if(tagVal)await ensureTagExists(tagVal);
+        const tagVals=parseTags(f.tag.toLowerCase());
+        await ensureTagsExist(tagVals);
         const legs=[{pt:f.pt,usd:usd,oa:orig,sfx:`(from ${f.pt})`},{pt:f.toPt,usd:-usd,oa:-orig,sfx:`(to ${f.toPt})`}];
-        const body=legs.map(l=>({date:f.date,service_start:f.date,service_end:f.date,description:`${f.desc} ${l.sfx}`,category_id:"financial",original_amount:l.oa,currency:f.cur,fx_rate:fx,amount_usd:l.usd,payment_type:l.pt,tag:tagVal,daily_cost:l.usd,service_days:1,credit:"",is_subscription:false}));
+        const body=legs.map(l=>({date:f.date,service_start:f.date,service_end:f.date,description:`${f.desc} ${l.sfx}`,category_id:"financial",original_amount:l.oa,currency:f.cur,fx_rate:fx,amount_usd:l.usd,payment_type:l.pt,tags:tagVals,daily_cost:l.usd,service_days:1,credit:"",is_subscription:false}));
         const created=await sb("transactions",{method:"POST",headers:{"Prefer":"return=representation"},body:JSON.stringify(body)});
         dcInvalidateTxns();
         const ids=(created||[]).map(c=>c.id).filter(Boolean);
@@ -157,9 +157,9 @@ function renderEntry(el,opts){
     const days=daysInclusive(f.ss,f.se);
     submitBtn.textContent="Saving...";
     try{
-      const tagVal=f.tag.toLowerCase().trim();
-      if(tagVal)await ensureTagExists(tagVal);
-      const created=await sb("transactions",{method:"POST",headers:{"Prefer":"return=representation"},body:JSON.stringify({date:f.date,service_start:f.ss,service_end:f.se,description:f.desc,category_id:f.cat,original_amount:orig,currency:f.cur,fx_rate:fx,amount_usd:Math.round(usd*100)/100,payment_type:f.pt,tag:tagVal,daily_cost:Math.round(usd/days*1e6)/1e6,service_days:days,credit:f.pt==="Transfer"?creditSel.getValue():"",is_subscription:subChk.checked})});
+      const tagVals=parseTags(f.tag.toLowerCase());
+      await ensureTagsExist(tagVals);
+      const created=await sb("transactions",{method:"POST",headers:{"Prefer":"return=representation"},body:JSON.stringify({date:f.date,service_start:f.ss,service_end:f.se,description:f.desc,category_id:f.cat,original_amount:orig,currency:f.cur,fx_rate:fx,amount_usd:Math.round(usd*100)/100,payment_type:f.pt,tags:tagVals,daily_cost:Math.round(usd/days*1e6)/1e6,service_days:days,credit:f.pt==="Transfer"?creditSel.getValue():"",is_subscription:subChk.checked})});
       dcInvalidateTxns();
       const newId=Array.isArray(created)?created[0]?.id:created?.id;
       const savedDesc=f.desc;
@@ -193,7 +193,7 @@ function renderEntry(el,opts){
   moreInner.append(row(field("Service Start",ssInp),seField));
   moreInner.append(fxRow);
   moreInner.append(row(field("Currency",curSel)));
-  moreInner.append(row(field("Tag (optional)",tagInp)));
+  moreInner.append(row(field("Tags (optional)",tagInp)));
   moreInner.append(subLabel,xferWrap);
   moreInner.append(creditRow);
   moreInner.append(toRow);
@@ -232,7 +232,7 @@ function renderEntry(el,opts){
     card.append(fxRow);
     const subWrap=h("div",{style:{display:"flex",flexDirection:"column",gap:"8px",justifyContent:"flex-end",paddingBottom:"4px"}});
     subWrap.append(subLabel,xferWrap);
-    card.append(row(ptField,field("Tag (optional)",tagInp),subWrap));
+    card.append(row(ptField,field("Tags (optional)",tagInp),subWrap));
     card.append(creditRow);
     card.append(toRow);
     card.append(previewEl);
@@ -258,7 +258,7 @@ function renderEntry(el,opts){
   const impPtSel=h("select",{class:"inp",onChange:()=>{impPtManual=true}});
   fillPtSelect(impPtSel,{prefer:["Chase Sapphire"]});
   acctReady.then(()=>{if(!impPtManual)fillPtSelect(impPtSel,{prefer:["Chase Sapphire"]})});
-  const impTagInp=attachTagSuggestions(h("input",{class:"inp",type:"text",placeholder:"Bulk tag for all rows"}));
+  const impTagInp=attachTagSuggestions(h("input",{class:"inp",type:"text",placeholder:"Bulk tags for all rows"}));
   const apiKeyInp=h("input",{class:"inp",type:"password",placeholder:"sk-ant-...",value:getApiKey()||""});
   const apiKeyHelp=h("div",{style:{fontSize:"10px",color:"rgba(255,255,255,0.25)",marginTop:"2px"}},"Get one at console.anthropic.com \u00b7 Stored locally in your browser");
   const apiKeyField=h("div");
@@ -371,7 +371,7 @@ function renderEntry(el,opts){
   }
   impBody.append(row(field("CSV or PDF",fileInp),field("Payment Account",impPtSel)));
   impBody.append(bankFeedEl);
-  impBody.append(row(field("Bulk Tag (optional)",impTagInp),apiKeyField));
+  impBody.append(row(field("Bulk Tags (optional)",impTagInp),apiKeyField));
   impBody.append(row(modelField));
   impBody.append(impBtn);
   impBody.append(impStatus);
@@ -842,7 +842,7 @@ function renderSwPendingCard(row,container){
   const catSel=swCatSelect(defaultCat);
 
   // ── Tag input ──
-  const tagInp=attachTagSuggestions(h("input",{class:"inp",type:"text",placeholder:"tag (optional)",style:{fontSize:"11px",padding:"4px 8px",maxWidth:"160px"}}));
+  const tagInp=attachTagSuggestions(h("input",{class:"inp",type:"text",placeholder:"tags (optional)",style:{fontSize:"11px",padding:"4px 8px",maxWidth:"160px"}}));
 
   // ── Service period (estimated default by category, editable) ──
   let svcManual=false;
@@ -1022,7 +1022,7 @@ function swBuildRow(cand,categoryId,batchId,match,descOverride,tag,svc){
     date:cand.date,service_start:ss,service_end:se,
     description:descOverride||cand.description,category_id:cat,
     amount_usd:amt,original_amount:amt,currency:cand.currency||"USD",fx_rate:1,
-    payment_type:cand.payment_type||"Splitwise",tag:tag||"",
+    payment_type:cand.payment_type||"Splitwise",tags:parseTags(tag),
     service_days:days,daily_cost:Math.round(amt/days*1e6)/1e6,credit:"",
     import_batch:batchId
   };
@@ -1034,8 +1034,8 @@ async function importSplitwiseRow(row,categoryId,matchTxn,descOverride,tag,svc){
   if(!cand)throw new Error("No transaction to import.");
   const isReceivable=cand.role==="reimburse";
   const useMatch=isReceivable?(matchTxn||null):null;
-  const cleanTag=(tag||"").toLowerCase().trim();
-  if(cleanTag)await ensureTagExists(cleanTag);
+  const cleanTag=fmtTags((tag||"").toLowerCase());
+  await ensureTagsExist(cleanTag);
   const batchId="splitwise-"+new Date().toISOString().slice(0,16)+"-"+row.expense_id;
   const txnRow=swBuildRow(cand,categoryId,batchId,useMatch,descOverride,cleanTag,svc);
   const inserted=await sb("transactions",{method:"POST",headers:{"Prefer":"return=representation"},body:JSON.stringify([txnRow])});

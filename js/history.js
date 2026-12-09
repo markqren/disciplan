@@ -30,6 +30,7 @@ function histQuote(s) { return "\u201C" + s + "\u201D"; }
 function histColLabel(c) { return c.replace(/_usd$/, "").replace(/_/g, " "); }
 
 function histFmtVal(col, v) {
+  if (Array.isArray(v)) v = v.join(", ");
   if (v == null || v === "") return "\u2014";
   if (HIST_MONEY_COLS.has(col)) return fmtF(Number(v));
   if (HIST_DATE_COLS.has(col)) return fmtD(v);
@@ -49,7 +50,9 @@ function histRowLabel(table, data) {
 }
 
 function histFieldChanges(e) {
-  const cols = (e.changed_cols || []).filter(c => !HIST_SKIP_COLS.has(c));
+  const changed = e.changed_cols || [];
+  // tag mirrors tags[0]; show the array change once.
+  const cols = changed.filter(c => !HIST_SKIP_COLS.has(c) && !(c === "tag" && changed.includes("tags")));
   if (!cols.length) return "";
   const parts = cols.slice(0, 3).map(c => {
     const o = e.old_data ? e.old_data[c] : null;

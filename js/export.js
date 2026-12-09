@@ -28,7 +28,7 @@ async function exportTSV(mode){
     const lines=["Date\tService Start\tService End\tDescription\tCategory\tOriginal Amount\tCurrency\tAmount USD\tPayment Type\tCredit\tTags\tDaily Cost"];
     for(const t of all){
       const cat=pMap[t.category_id]||(t.category_id?t.category_id[0].toUpperCase()+t.category_id.slice(1):"");
-      lines.push([t.date,t.service_start,t.service_end,'"'+t.description.replace(/"/g,'""')+'"',cat,t.original_amount,t.currency,t.amount_usd,t.payment_type,t.credit||"",t.tag||"",t.daily_cost].join("\t"));
+      lines.push([t.date,t.service_start,t.service_end,'"'+t.description.replace(/"/g,'""')+'"',cat,t.original_amount,t.currency,t.amount_usd,t.payment_type,t.credit||"",fmtTags(txnTags(t)),t.daily_cost].join("\t"));
     }
     const label=mode==="new"?"new_":mode==="since"?"since_":"";
     dlFile(lines.join("\n"),"disciplan_"+label+"export_"+new Date().toISOString().slice(0,10)+".tsv","text/tab-separated-values");

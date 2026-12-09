@@ -214,7 +214,7 @@ async function findCashbackLinks(){
   const orphans=await sb(
     `transactions?payment_type=eq.Rakuten&amount_usd=lt.0&transaction_group_id=is.null`+
     `&description=ilike.Rakuten*&date=gte.${cutoff}&order=date.desc&limit=50`+
-    `&select=id,date,description,amount_usd,category_id,tag`+ownerQS()
+    `&select=id,date,description,amount_usd,category_id,tag,tags`+ownerQS()
   );
   const links=[];const used=new Set();
   for(const cb of orphans||[]){
@@ -237,7 +237,7 @@ async function scanForReimbursementLinks(){
     const reimbursements=await sb(
       `transactions?payment_type=eq.Venmo&amount_usd=lt.0`+
       `&transaction_group_id=is.null&date=gte.${cutoff}`+
-      `&select=id,date,description,amount_usd,category_id,tag`
+      `&select=id,date,description,amount_usd,category_id,tag,tags`
     );
     if(!reimbursements.length){
       if(cashbackLinks.length)showLinkConfirmModal(cashbackLinks);
@@ -247,7 +247,7 @@ async function scanForReimbursementLinks(){
     const expenses=await sb(
       `transactions?amount_usd=gt.0&transaction_group_id=is.null`+
       `&date=gte.${expandedCutoff}`+
-      `&select=id,date,description,amount_usd,category_id,payment_type,tag,service_start,service_end,transaction_group_id`
+      `&select=id,date,description,amount_usd,category_id,payment_type,tag,tags,service_start,service_end,transaction_group_id`
     );
     const links=[];
     for(const reimb of reimbursements){
@@ -278,7 +278,7 @@ async function scanForReimbursementLinks(){
           if(matches.length>0)score+=15*(matches.length/words.length);
         }
         if(reimb.category_id&&reimb.category_id===exp.category_id)score+=10;
-        if(reimb.tag&&reimb.tag===exp.tag)score+=10;
+        if(txnTags(reimb).some(t=>txnTags(exp).includes(t)))score+=10;
         if(score>bestScore){bestScore=score;bestMatch=exp}
       }
       if(bestMatch&&bestScore>=60){
@@ -467,7 +467,7 @@ async function createReimbursement(originalTxn,person,splitRatio,paymentType,not
     fx_rate:1,
     amount_usd:reimbAmount,
     payment_type:paymentType,
-    tag:(originalTxn.tag||"").toLowerCase().trim(),
+    tags:parseTags(txnTags(originalTxn).map(t=>t.toLowerCase())),
     daily_cost:dailyCost,
     service_days:serviceDays,
     credit:paymentType==="Transfer"?(credit||""):""
@@ -647,7 +647,7 @@ async function mirrorReimbursementToHousehold(originalTxn,person,reimbAmount,pay
     original_amount:shareAmt,currency:"USD",fx_rate:1,
     amount_usd:shareAmt,
     payment_type:paymentType,
-    tag:(originalTxn.tag||"").toLowerCase().trim(),
+    tags:parseTags(txnTags(originalTxn).map(t=>t.toLowerCase())),
     daily_cost:Math.round(shareAmt/serviceDays*1e6)/1e6,
     service_days:serviceDays,
     credit:"",
