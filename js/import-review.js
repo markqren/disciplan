@@ -188,6 +188,7 @@ async function saveImportApproved(container,candidates,btn){
       container.append(sumEl);
       candidates._saving=false;
       setBtn(true,"Saved");
+      if(candidates._bankFeed)bankFeedPromptNext(candidates);
     }catch(e){
       console.error("commitImport error:",e);
       alert("Error saving: "+e.message);

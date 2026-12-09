@@ -367,6 +367,7 @@ function bankFeedReviewHeader(container,candidates){
       e.target.disabled=true;
       await bankFeedAfterSave(candidates,{imported:[],inserted:[]});
       renderReviewTable(container,candidates);
+      bankFeedPromptNext(candidates);
     }},`Mark ${open.length} skipped row${open.length===1?"":"s"} as handled`));
   }
 
@@ -408,6 +409,15 @@ function bankFeedSource(ui){
   const wrap=formGrid(1,uiField("Bank feed",ctl,{hint:"rows Claude synced from Plaid"}));
   wrap.classList.add("hidden");
   let accts=[];
+  const acctName=a=>`${a.payment_type}${a.mask?" \u00b7\u00b7"+a.mask:""}`;
+  function fill(list){
+    accts=list||[];
+    const prev=acctSel.value;
+    acctSel.innerHTML="";
+    accts.forEach(a=>acctSel.append(h("option",{value:String(a.id)},`${acctName(a)} \u00b7 ${a.waiting} new`)));
+    if(accts.some(a=>String(a.id)===prev))acctSel.value=prev;
+    acctSel.classList.toggle("hidden",accts.length<2);
+  }
   function sync(){
     const a=accts.find(x=>String(x.id)===acctSel.value)||accts[0];
     if(!a)return;
@@ -418,17 +428,22 @@ function bankFeedSource(ui){
   }
   acctSel.addEventListener("change",sync);
   refreshBankFeedBadge().then(list=>{
-    accts=list||[];
+    fill(list);
     if(!accts.length)return;
-    acctSel.innerHTML="";
-    accts.forEach(a=>acctSel.append(h("option",{value:String(a.id)},`${a.payment_type}${a.mask?" \u00b7\u00b7"+a.mask:""} \u00b7 ${a.waiting} new`)));
-    acctSel.classList.toggle("hidden",accts.length<2);
     wrap.classList.remove("hidden");
     sync();
     bankFeedStatuses(accts).then(sts=>{if(sts.length)ctl.append(bankFeedStatusLine(sts))}).catch(()=>{});
   });
-  btn.addEventListener("click",async()=>{
-    const a=accts.find(x=>String(x.id)===acctSel.value)||accts[0];
+  btn.addEventListener("click",()=>start(accts.find(x=>String(x.id)===acctSel.value)||accts[0]));
+  _bankFeedSrc={
+    refresh:list=>{if(list&&list.length){fill(list);sync()}},
+    start:a=>{
+      acctSel.value=String(a.id);sync();
+      wrap.scrollIntoView({behavior:"smooth",block:"start"});
+      return start(a);
+    }
+  };
+  async function start(a){
     if(!a||!ui.canStart())return;
     const keyVal=ui.apiKeyInp.value.trim();
     if(keyVal)setApiKey(keyVal);
@@ -450,8 +465,30 @@ function bankFeedSource(ui){
       say("Error: "+e.message);ui.status.style.color="var(--r)";
     }
     btn.textContent=label;sync();
-  });
+  }
   return wrap;
+}
+
+// Set by the mounted bank feed source so a finished account can hand off to the next.
+let _bankFeedSrc=null;
+
+// Once an account has no waiting rows left, offer the next account that has some.
+async function bankFeedPromptNext(candidates){
+  const bf=candidates&&candidates._bankFeed;
+  if(!bf||!_bankFeedSrc)return;
+  const list=await refreshBankFeedBadge();
+  _bankFeedSrc.refresh(list);
+  const cur=list.find(a=>a.id===bf.acct.id);
+  if(cur&&cur.waiting)return;
+  const todo=list.filter(a=>a.id!==bf.acct.id&&a.waiting&&BANK_FEED_PROFILES.includes(a.profile));
+  if(!todo.length)return;
+  const next=todo[0];
+  const name=`${next.payment_type}${next.mask?" \u00b7\u00b7"+next.mask:""}`;
+  const body=h("div",{style:{fontSize:"13px",lineHeight:"1.6",color:"rgba(255,255,255,0.7)"}},
+    `${name} has ${next.waiting} new row${next.waiting===1?"":"s"} waiting.`+(todo.length>1?` ${todo.length-1} more account${todo.length===2?"":"s"} after that.`:""));
+  const sheet=openSheet({title:`${bf.acct.payment_type} is done`,body,
+    primary:{label:`Review ${next.payment_type}`,onClick:()=>{sheet.close();_bankFeedSrc.start(next)}},
+    secondary:[{label:"Not now",onClick:()=>sheet.close()}]});
 }
 
 // Entry tab label suffix for waiting bank feed rows.
@@ -519,7 +556,7 @@ function bankFeedStatusLine(statuses){
   return line;
 }
 
-// Balance Sheet: dot + "Bank $X · Disciplan $Y · checked 2h ago" under each mapped account.
+// Balance Sheet: dot + "Bank $X · checked 2h ago" inline on each mapped account row.
 async function decorateBankFeedBS(container){
   let statuses;
   try{statuses=await bankFeedStatuses()}catch(e){return}
@@ -530,12 +567,11 @@ async function decorateBankFeedBS(container){
     const open=()=>openBankFeedDiagnostics(st);
     const name=row.firstElementChild;
     if(name)name.prepend(h("span",{title:"Bank feed status",style:{display:"inline-block",width:"7px",height:"7px",borderRadius:"50%",marginRight:"7px",verticalAlign:"1px",background:bankFeedDotColor(st.status),cursor:"pointer"},onClick:open}));
-    const sub=h("div",{class:"m",style:{fontSize:"10px",color:st.status==="mismatch"?"var(--y)":"rgba(255,255,255,0.3)",padding:"0 0 7px 14px",cursor:"pointer",lineHeight:"1.5"},onClick:open},
-      (st.bank==null?"Bank \u2014":"Bank "+fmtF(st.bank))+" \u00b7 Disciplan "+fmtF(st.ledger)
-      +(st.acct.waiting?` \u00b7 ${st.acct.waiting} to import`:"")
-      +(st.status==="mismatch"?" \u00b7 gap "+fmtF(st.gap):"")
-      +" \u00b7 checked "+bankFeedAgo(st.checkedAt));
-    row.after(sub);
+    const meta=h("span",{class:"acct-feed m",style:{color:st.status==="mismatch"?"var(--y)":"rgba(255,255,255,0.3)"},
+      title:st.status==="mismatch"?"Off by "+fmtF(st.gap):"",onClick:open},
+      (st.bank==null?"Bank \u2014":"Bank "+fmtF(st.bank))+" \u00b7 checked "+bankFeedAgo(st.checkedAt));
+    row.classList.add("has-feed");
+    row.insertBefore(meta,row.lastElementChild);
   }
 }
 

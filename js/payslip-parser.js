@@ -468,7 +468,7 @@ function generatePayslipTransactions(pages){
           _group:grp,_source:"fsa_out",_pageData:p});
         txns.push({date:payDate,service_start:ss,service_end:se,
           description:"FSA Deposited",category_id:"financial",
-          amount_usd:-p.fsa,payment_type:"Transfer",credit:"FSA 2026",
+          amount_usd:-p.fsa,payment_type:"HealthEquity FSA",credit:"",
           _group:grp,_source:"fsa_in",_pageData:p});
       }
       if(p.match401k>0){
