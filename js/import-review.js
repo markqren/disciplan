@@ -138,6 +138,17 @@ function flowAccountSelect(c,container,candidates,selStyle){
   return sel;
 }
 
+// Ledger filtered to an import's date range, and to its account when every
+// imported row shares one (statement and bank feed imports always do).
+function viewImportedInLedger(rows){
+  const dates=(rows||[]).map(c=>c.date).filter(Boolean).sort();
+  const pts=[...new Set((rows||[]).map(c=>c.payment_type).filter(Boolean))];
+  dcInvalidateTxns();
+  state.tab="ledger";
+  state.lf={cat:"",pt:pts.length===1?pts[0]:"",tag:"",dfrom:dates[0]||"",dto:dates[dates.length-1]||"",q:"",subsOnly:false};
+  state.page=0;renderTabs();renderContent();
+}
+
 // Save Approved for the review table and the one-at-a-time flow. btn is the
 // button to disable and relabel while saving (optional).
 async function saveImportApproved(container,candidates,btn){
@@ -165,14 +176,13 @@ async function saveImportApproved(container,candidates,btn){
         state.txnCount-=summary.count;document.getElementById("dbStatus").textContent=`\u25CF ${state.txnCount.toLocaleString()} txns`;
       });
       const sumEl=h("div",{class:"preview",style:{marginTop:"12px"}});
-      const dates=summary.imported.map(c=>c.date).sort();
       sumEl.innerHTML=`<div style="color:var(--g);font-weight:600;margin-bottom:6px">\u2713 Imported ${summary.count} transactions \u00b7 ${summary.skipped} skipped \u00b7 ${summary.dupes} duplicates</div>`;
       if(summary.swFails&&summary.swFails.length){
         sumEl.innerHTML+=`<div style="color:var(--y);font-size:12px;margin-bottom:6px">Ledger saved, but Splitwise push failed:<br>${summary.swFails.map(s=>String(s).replace(/</g,"")).join("<br>")}</div>`;
       }
       await showSplitwiseImportResult(summary);
       const viewBtn=h("button",{class:"pg-btn",style:"color:var(--b);border-color:rgba(74,111,165,0.3);margin-top:4px",onClick:()=>{
-        dcInvalidateTxns();state.tab="ledger";state.lf={cat:"",pt:"",dfrom:dates[0]||"",dto:dates[dates.length-1]||"",q:""};state.page=0;renderTabs();renderContent();
+        viewImportedInLedger(summary.imported);
       }},"View in Ledger \u2192");
       sumEl.append(viewBtn);
       container.append(sumEl);
@@ -1174,10 +1184,9 @@ function renderEmailReviewTable(container,candidates){
         state.txnCount-=summary.count;document.getElementById("dbStatus").textContent=`\u25CF ${state.txnCount.toLocaleString()} txns`;
       });
       const sumEl=h("div",{class:"preview",style:{marginTop:"12px"}});
-      const dates=summary.imported.map(c=>c.date).sort();
       sumEl.innerHTML=`<div style="color:var(--g);font-weight:600;margin-bottom:6px">\u2713 Committed ${summary.count} transactions \u00b7 ${summary.skipped} skipped \u00b7 ${summary.dupes} duplicates</div>`;
       sumEl.append(h("button",{class:"pg-btn",style:"color:var(--b);border-color:rgba(74,111,165,0.3);margin-top:4px",onClick:()=>{
-        dcInvalidateTxns();state.tab="ledger";state.lf={cat:"",pt:"",dfrom:dates[0]||"",dto:dates[dates.length-1]||"",q:""};state.page=0;renderTabs();renderContent();
+        viewImportedInLedger(summary.imported);
       }},"View in Ledger \u2192"));
       container.append(sumEl);
       saveBtn.textContent="Saved";
@@ -1309,10 +1318,9 @@ function renderPayslipReviewTable(container,candidates,skippedPages){
         state.txnCount-=summary.count;document.getElementById("dbStatus").textContent=`\u25CF ${state.txnCount.toLocaleString()} txns`;
       });
       const sumEl=h("div",{class:"preview",style:{marginTop:"12px"}});
-      const dates=summary.imported.map(c=>c.date).sort();
       sumEl.innerHTML=`<div style="color:var(--g);font-weight:600;margin-bottom:6px">\u2713 Imported ${summary.count} transactions \u00b7 ${summary.skipped} skipped \u00b7 ${summary.dupes} duplicates</div>`;
       sumEl.append(h("button",{class:"pg-btn",style:"color:var(--b);border-color:rgba(74,111,165,0.3);margin-top:4px",onClick:()=>{
-        dcInvalidateTxns();state.tab="ledger";state.lf={cat:"",pt:"",dfrom:dates[0]||"",dto:dates[dates.length-1]||"",q:""};state.page=0;renderTabs();renderContent();
+        viewImportedInLedger(summary.imported);
       }},"View in Ledger \u2192"));
       container.append(sumEl);
       saveBtn.textContent="Saved";
