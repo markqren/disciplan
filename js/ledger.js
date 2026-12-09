@@ -40,7 +40,7 @@ function openLedgerEditModal(txn,onSaved){
   hdr.append(hdrLeft,closeBtn);
   modal.append(hdr);
 
-  function mRow(...ch){const d=h("div",{style:{display:"grid",gridTemplateColumns:ch.length===3?"1fr 1fr 1fr":ch.length===2?"1fr 1fr":"1fr",gap:"12px",marginBottom:"14px"}});ch.forEach(x=>d.append(x));return d}
+  function mRow(...ch){const d=formGrid(ch.length===3?3:ch.length===2?2:1,...ch);if(ch.length>1)d.classList.add("keep2");return d}
   function mField(lbl,inp){const d=h("div");d.append(h("label",{class:"lbl"},lbl));d.append(inp);return d}
 
   const mDate=h("input",{class:"inp",type:"date",value:txn.date,onInput:updatePreview});
@@ -377,10 +377,17 @@ function openLedgerEditModal(txn,onSaved){
     btnRow.append(mCancel);
   }
 
-  modal.append(mRow(mField("Date",mDate),mField("Description",mDesc)));
-  const amtWithCur=h("div",{style:{display:"grid",gridTemplateColumns:"1fr 80px",gap:"6px"}});
+  const amtWithCur=h("div",{style:{display:"grid",gridTemplateColumns:"minmax(0,1fr) 84px",gap:"6px"}});
   amtWithCur.append(mAmt,mCur);
-  modal.append(mRow(mField("Category",mCat),mField("Amount",amtWithCur)));
+  const mobileLayout=isMobile();
+  if(mobileLayout){
+    modal.append(mRow(mField("Description",mDesc)));
+    modal.append(mRow(mField("Amount",amtWithCur)));
+    modal.append(mRow(mField("Date",mDate),mField("Category",mCat)));
+  }else{
+    modal.append(mRow(mField("Date",mDate),mField("Description",mDesc)));
+    modal.append(mRow(mField("Category",mCat),mField("Amount",amtWithCur)));
+  }
   modal.append(mFxRow);
   modal.append(mRow(mField("Service Start",mSs),seField));
   const mSubChk=h("input",{type:"checkbox",style:{accentColor:"var(--g)",cursor:"pointer"}});
@@ -405,7 +412,11 @@ function openLedgerEditModal(txn,onSaved){
       .then(rows=>{cbExisting=(rows&&rows[0])||null;mCbChk.checked=!!cbExisting;if(canWrite)mCbChk.disabled=false})
       .catch(()=>{cbLoadFailed=true;mCbLabel.title="Could not load cashback status"});
   }
-  modal.append(mRow(mField("Payment Account",mPt),mField("Tag",mTag),mSubWrap));
+  if(mobileLayout){
+    modal.append(mRow(mField("Payment Account",mPt),mField("Tag",mTag)));
+    Object.assign(mSubWrap.style,{flexDirection:"row",justifyContent:"flex-start",gap:"18px",marginBottom:"14px"});
+    modal.append(mSubWrap);
+  }else modal.append(mRow(mField("Payment Account",mPt),mField("Tag",mTag),mSubWrap));
   modal.append(mCreditRow);
   modal.append(previewEl);
 
@@ -523,6 +534,10 @@ function openLedgerEditModal(txn,onSaved){
     if(mCashback)overflow.push({label:"\uD83C\uDFC6 Cashback",onClick:()=>showCashbackForm()});
     overflow.push({label:"Delete",danger:true,onClick:()=>mDel.click()});
     const bodyEl=h("div");
+    // The sheet has its own title and close button.
+    hdrLeft.firstChild.remove();closeBtn.remove();
+    if(!hdrLeft.childNodes.length)hdr.remove();else hdr.style.marginBottom="12px";
+    btnRow.remove();
     while(modal.firstChild)bodyEl.appendChild(modal.firstChild);
     uiHost._uiHost=bodyEl;
     bg.remove();

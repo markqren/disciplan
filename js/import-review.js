@@ -138,48 +138,23 @@ function flowAccountSelect(c,container,candidates,selStyle){
   return sel;
 }
 
-function renderReviewTable(container,candidates){
-  container.innerHTML="";
-  // Load the active view's account labels for payment/transfer pickers; re-render
-  // once they arrive so scoped options replace the PTS fallback. Defer so we
-  // never destroy a focused native <select> (Safari/iOS treats that as a reload).
-  if(!_acctLabels.length)acctLabelsReady().then(l=>{if(l&&l.length)scheduleReviewRerender(container,candidates)});
-  if(candidates._bankFeed)container.append(bankFeedReviewHeader(container,candidates));
-  const skipped=candidates.filter(c=>c._status==="skipped");
-  const dupes=candidates.filter(c=>c._isDuplicate);
-  const hi=candidates.filter(c=>c.ai_confidence==="high"&&c._status!=="skipped");
-  const med=candidates.filter(c=>c.ai_confidence==="medium"&&c._status!=="skipped");
-  const lo=candidates.filter(c=>c.ai_confidence==="low"&&c._status!=="skipped");
-
-  const ccMissing=candidates.filter(c=>c._ccMissing).length;
-  const stats=h("div",{style:{fontSize:"12px",color:"rgba(255,255,255,0.5)",marginBottom:"12px"}},
-    `${candidates.length} parsed \u00b7 ${skipped.length} auto-skipped \u00b7 ${dupes.length} duplicates \u00b7 ${hi.length} high \u00b7 ${med.length} medium \u00b7 ${lo.length} low confidence${ccMissing?` \u00b7 ${ccMissing} CC payment${ccMissing===1?"":"s"} not yet on a card import`:""}`);
-  container.append(stats);
-
-  const bulkBar=h("div",{style:{display:"flex",gap:"8px",flexWrap:"wrap",marginBottom:"12px"}});
-  bulkBar.append(h("button",{class:"pg-btn",style:"color:var(--g);border-color:rgba(129,178,154,0.3)",onClick:()=>{
-    candidates.forEach(c=>{if(c.ai_confidence==="high"&&c._status==="pending"&&!(c._isTransfer&&!c._transferTo)&&!(c._isCCPayment&&(!c._ccPaymentPair||!c._ccPaymentPair.payment_type)))c._status="approved"});
-    renderReviewTable(container,candidates);
-  }},"\u2713 Approve All High-Confidence"));
-  bulkBar.append(h("button",{class:"pg-btn",style:"color:var(--b);border-color:rgba(74,111,165,0.3)",onClick:()=>{
-    candidates.forEach(c=>{if(c._status==="pending"&&!(c._isTransfer&&!c._transferTo)&&!(c._isCCPayment&&(!c._ccPaymentPair||!c._ccPaymentPair.payment_type)))c._status="approved"});
-    renderReviewTable(container,candidates);
-  }},"\u2713 Approve All"));
-  let saving=false;
-  const saveBtn=h("button",{class:"pg-btn",style:"color:#fff;background:rgba(129,178,154,0.2);border-color:rgba(129,178,154,0.4);font-weight:600",onClick:async()=>{
-    if(saving)return;
+// Save Approved for the review table and the one-at-a-time flow. btn is the
+// button to disable and relabel while saving (optional).
+async function saveImportApproved(container,candidates,btn){
+  function setBtn(disabled,label){if(!btn)return;btn.disabled=disabled;if(label)btn.textContent=label}
+    if(candidates._saving)return;
     const approved=candidates.filter(c=>c._status==="approved");
     if(!approved.length)return alert("No approved transactions to save.");
     if(approved.some(c=>c._isCCPayment&&(!c._ccPaymentPair||!c._ccPaymentPair.payment_type))){
       return alert("Pick the checking account used for each approved credit-card payment.");
     }
-    saving=true;saveBtn.disabled=true;
-    if(!await confirmRebalanceBackdating(candidates)){saving=false;saveBtn.disabled=false;return}
+    candidates._saving=true;setBtn(true);
+    if(!await confirmRebalanceBackdating(candidates)){candidates._saving=false;setBtn(false);return}
     const proceed=await confirmRentSplits(candidates);
-    if(!proceed){saving=false;saveBtn.disabled=false;saveBtn.textContent="Save Approved";return}
+    if(!proceed){candidates._saving=false;setBtn(false,"Save Approved");return}
     const swProceed=await confirmSplitwisePushes(candidates);
-    if(!swProceed){saving=false;saveBtn.disabled=false;saveBtn.textContent="Save Approved";return}
-    saveBtn.textContent="Saving...";
+    if(!swProceed){candidates._saving=false;setBtn(false,"Save Approved");return}
+    setBtn(true,"Saving...");
     try{
       const summary=await commitImport(candidates,candidates._bankFeed?{batchPrefix:"bankfeed"}:undefined);
       if(candidates._bankFeed)await bankFeedAfterSave(candidates,summary);
@@ -201,14 +176,100 @@ function renderReviewTable(container,candidates){
       }},"View in Ledger \u2192");
       sumEl.append(viewBtn);
       container.append(sumEl);
-      saveBtn.textContent="Saved";
+      candidates._saving=false;
+      setBtn(true,"Saved");
     }catch(e){
       console.error("commitImport error:",e);
       alert("Error saving: "+e.message);
-      saveBtn.disabled=false;saveBtn.textContent="Save Approved";
+      candidates._saving=false;
+      setBtn(false,"Save Approved");
     }
-  }},"Save Approved");
+}
+
+// Status tap: pending -> approved -> skipped -> pending. Returns false when the
+// row cannot be approved yet (transfer or card payment without its account).
+function cycleImportStatus(c){
+  if(c._status==="committed")return false;
+  if(c._isDuplicate&&c._status==="skipped")c._status="pending";
+  else if(c._status==="pending"){
+    if(c._isTransfer&&!c._transferTo){alert("Pick the account this transfer pairs to first.");return false}
+    if(c._isCCPayment&&(!c._ccPaymentPair||!c._ccPaymentPair.payment_type)){alert("Pick the checking account used for this card payment first.");return false}
+    c._status="approved";
+  }
+  else if(c._status==="approved")c._status="skipped";
+  else c._status="pending";
+  return true;
+}
+
+// Phone list: one card per row; tapping opens the one-at-a-time review there.
+function renderImportReviewCards(container,candidates){
+  const list=h("div",{class:"imp-list"});
+  candidates.forEach((c,idx)=>{
+    const st=c._status;
+    const card=h("div",{class:"imp-card"+(st==="approved"?" ok":st==="skipped"?" skip":st==="committed"?" done":c._isDuplicate||c._ccMissing?" warn":"")});
+    const icon=st==="approved"||st==="committed"?"\u2713":st==="skipped"?"\u2715":"\u25CB";
+    card.append(h("button",{type:"button",class:"imp-st","aria-label":"Change status",onClick:e=>{e.stopPropagation();if(cycleImportStatus(c))renderReviewTable(container,candidates)}},icon));
+    const main=h("div",{class:"imp-card-main",onClick:()=>{if(st!=="committed")openImportFlow(candidates,container,idx)}});
+    const l1=h("div",{class:"imp-card-l1"});
+    const pre=(c._isCCPayment?"\uD83D\uDCB3 ":"")+(c._isTransfer?"\u2194 ":"")+((c._linkToTransactionId||c._linkToStagedIdx!=null)?"\uD83D\uDD17 ":"");
+    l1.append(h("span",{class:"imp-card-desc"},pre+(c.description||c._rawDescription||"")),
+      h("span",{class:"imp-card-amt"+(c.amount_usd<0?" cr":"")},fmtF(c.amount_usd)));
+    const bits=[fmtD(c.date)];
+    if(c._isCCPayment){const f=c._ccPaymentPair&&c._ccPaymentPair.payment_type;bits.push(f?"from "+f:"pick checking account")}
+    else if(c._isTransfer)bits.push(c._transferTo?(c.amount_usd<0?"from ":"to ")+c._transferTo:"pick account");
+    else{const cat=CATS_LIST.find(x=>x.id===c.category_id);bits.push(cat?cat.l:"Uncategorized")}
+    if(c.tag)bits.push(c.tag);
+    if(c._reimburse)bits.push(reimburseHint(c._reimburse));
+    const need=(c._isCCPayment&&!(c._ccPaymentPair&&c._ccPaymentPair.payment_type))||(c._isTransfer&&!c._transferTo);
+    main.append(l1,h("div",{class:"imp-card-l2"+(need?" need":"")},bits.join(" \u00b7 ")));
+    if(c._skipReason&&st==="skipped")main.append(h("div",{class:"imp-card-why"},c._skipReason));
+    else if(c._isDuplicate)main.append(h("div",{class:"imp-card-why"},"Possible duplicate"));
+    else if(c._ccMissing)main.append(h("div",{class:"imp-card-why"},"Card payment not on a card import yet"));
+    card.append(main);
+    list.append(card);
+  });
+  container.append(list);
+}
+
+function renderReviewTable(container,candidates){
+  container.innerHTML="";
+  // Load the active view's account labels for payment/transfer pickers; re-render
+  // once they arrive so scoped options replace the PTS fallback. Defer so we
+  // never destroy a focused native <select> (Safari/iOS treats that as a reload).
+  if(!_acctLabels.length)acctLabelsReady().then(l=>{if(l&&l.length)scheduleReviewRerender(container,candidates)});
+  if(candidates._bankFeed)container.append(bankFeedReviewHeader(container,candidates));
+  const skipped=candidates.filter(c=>c._status==="skipped");
+  const dupes=candidates.filter(c=>c._isDuplicate);
+  const hi=candidates.filter(c=>c.ai_confidence==="high"&&c._status!=="skipped");
+  const med=candidates.filter(c=>c.ai_confidence==="medium"&&c._status!=="skipped");
+  const lo=candidates.filter(c=>c.ai_confidence==="low"&&c._status!=="skipped");
+
+  const ccMissing=candidates.filter(c=>c._ccMissing).length;
+  const stats=h("div",{style:{fontSize:"12px",color:"rgba(255,255,255,0.5)",marginBottom:"12px"}},
+    `${candidates.length} parsed \u00b7 ${skipped.length} auto-skipped \u00b7 ${dupes.length} duplicates \u00b7 ${hi.length} high \u00b7 ${med.length} medium \u00b7 ${lo.length} low confidence${ccMissing?` \u00b7 ${ccMissing} CC payment${ccMissing===1?"":"s"} not yet on a card import`:""}`);
+  container.append(stats);
+
+  const mob=isMobile();
+  const bulkBar=h("div",{class:mob?"imp-bulk":"",style:{display:"flex",gap:"8px",flexWrap:"wrap",marginBottom:"12px"}});
+  bulkBar.append(h("button",{class:"pg-btn",style:"color:var(--g);border-color:rgba(129,178,154,0.3)",onClick:()=>{
+    candidates.forEach(c=>{if(c.ai_confidence==="high"&&c._status==="pending"&&!(c._isTransfer&&!c._transferTo)&&!(c._isCCPayment&&(!c._ccPaymentPair||!c._ccPaymentPair.payment_type)))c._status="approved"});
+    renderReviewTable(container,candidates);
+  }},mob?"\u2713 All high":"\u2713 Approve All High-Confidence"));
+  bulkBar.append(h("button",{class:"pg-btn",style:"color:var(--b);border-color:rgba(74,111,165,0.3)",onClick:()=>{
+    candidates.forEach(c=>{if(c._status==="pending"&&!(c._isTransfer&&!c._transferTo)&&!(c._isCCPayment&&(!c._ccPaymentPair||!c._ccPaymentPair.payment_type)))c._status="approved"});
+    renderReviewTable(container,candidates);
+  }},mob?"\u2713 All":"\u2713 Approve All"));
+  const saveBtn=h("button",{class:"pg-btn",style:"color:#fff;background:rgba(129,178,154,0.2);border-color:rgba(129,178,154,0.4);font-weight:600",onClick:()=>saveImportApproved(container,candidates,saveBtn)},"Save Approved");
   bulkBar.append(saveBtn);
+  const toGo=candidates.filter(c=>c._status==="pending").length;
+  const flowBtn=h("button",{type:"button",class:mob?"btn imp-flow-btn":"pg-btn",style:mob?"":"color:#F2CC8F;border-color:rgba(242,204,143,0.35)",onClick:()=>openImportFlow(candidates,container)},
+    toGo?`Review one by one \u00b7 ${toGo} to go`:"Review one by one");
+  if(mob){
+    container.append(flowBtn,bulkBar);
+    renderImportReviewCards(container,candidates);
+    return;
+  }
+  bulkBar.prepend(flowBtn);
   container.append(bulkBar);
 
   const wrap=h("div",{style:{overflowX:"auto"}});
@@ -223,18 +284,7 @@ function renderReviewTable(container,candidates){
 
     const statusIcon=c._status==="approved"?"\u2713":c._status==="skipped"?"\u2715":c._status==="committed"?"\u2713":"\u25CB";
     const statusColor=c._status==="approved"?"var(--g)":c._status==="skipped"?"var(--r)":c._status==="committed"?"var(--b)":"rgba(255,255,255,0.3)";
-    tr.append(h("td",{style:{cursor:c._status==="committed"?"default":"pointer",textAlign:"center",fontSize:"14px",color:statusColor,userSelect:"none"},onClick:()=>{
-      if(c._status==="committed")return;
-      if(c._isDuplicate&&c._status==="skipped")c._status="pending";
-      else if(c._status==="pending"){
-        if(c._isTransfer&&!c._transferTo){alert("Pick the account this transfer pairs to first.");return}
-        if(c._isCCPayment&&(!c._ccPaymentPair||!c._ccPaymentPair.payment_type)){alert("Pick the checking account used for this card payment first.");return}
-        c._status="approved";
-      }
-      else if(c._status==="approved")c._status="skipped";
-      else c._status="pending";
-      renderReviewTable(container,candidates);
-    }},statusIcon));
+    tr.append(h("td",{style:{cursor:c._status==="committed"?"default":"pointer",textAlign:"center",fontSize:"14px",color:statusColor,userSelect:"none"},onClick:()=>{if(cycleImportStatus(c))renderReviewTable(container,candidates)}},statusIcon));
 
     tr.append(h("td",{class:"m",style:{color:"rgba(255,255,255,0.55)",whiteSpace:"nowrap",cursor:"pointer"},onClick:()=>{if(c._status!=="committed")openImportEditModal(candidates,idx,container)}},fmtD(c.date)));
 
@@ -353,36 +403,26 @@ function renderReviewTable(container,candidates){
   container.append(wrap);
 }
 
-function openImportEditModal(candidates,idx,reviewContainer){
+// Edit fields for one staged import row, shared by the desktop modal and the
+// one-at-a-time review (openImportFlow). apply(true) validates and writes the
+// fields back to the candidate; apply(false) writes without blocking on a missing
+// transfer or card-payment account. hooks.onResolved runs when a sub-form (Splitwise
+// transfer) finishes the row on its own.
+function buildImportEditForm(candidates,idx,hooks){
+  hooks=hooks||{};
   const c=candidates[idx];
   let seManual=false;
-  const bg=h("div",{class:"modal-bg",onClick:e=>{if(e.target===bg)bg.remove()}});
-  const modal=h("div",{class:"modal"});
-
-  // Header with close button
-  const hdr=h("div",{style:{display:"flex",justifyContent:"space-between",alignItems:"flex-start",marginBottom:"20px"}});
-  const hdrLeft=h("div");
-  hdrLeft.append(h("h3",{style:{margin:"0"}},"Edit Transaction"));
-  hdrLeft.append(h("div",{style:{fontSize:"10px",color:"rgba(255,255,255,0.25)",marginTop:"4px"}},c._rawDescription));
-  const closeBtn=h("span",{style:{cursor:"pointer",fontSize:"18px",color:"rgba(255,255,255,0.3)",lineHeight:"1"},onClick:()=>bg.remove()},"\u2715");
-  hdr.append(hdrLeft,closeBtn);
-  modal.append(hdr);
-
-  function mRow(...ch){const d=h("div",{style:{display:"grid",gridTemplateColumns:ch.length===3?"1fr 1fr 1fr":ch.length===2?"1fr 1fr":"1fr",gap:"12px",marginBottom:"14px"}});ch.forEach(x=>d.append(x));return d}
-  function mField(lbl,inp){const d=h("div");d.append(h("label",{class:"lbl"},lbl));d.append(inp);return d}
+  const el=h("div",{class:"imp-form"});
 
   const mDate=h("input",{class:"inp",type:"date",value:c.date,onInput:updatePreview});
   const mDesc=h("input",{class:"inp",type:"text",value:c.description||c._rawDescription});
-  const rawRef=h("div",{style:{fontSize:"10px",color:"rgba(255,255,255,0.2)",marginTop:"2px"}},"Bank: "+c._rawDescription);
-  const descField=h("div");
-  descField.append(h("label",{class:"lbl"},"Description"));
-  descField.append(mDesc);
-  descField.append(rawRef);
+  const descField=uiField("Description",mDesc);
+  if(c._rawDescription)descField.append(h("div",{style:{fontSize:"10px",color:"rgba(255,255,255,0.25)",marginTop:"4px",overflowWrap:"anywhere"}},"Bank: "+c._rawDescription));
 
-  const mAmt=h("input",{class:"inp",type:"number",step:"0.01",value:c.amount_usd,onInput:updatePreview});
+  const mAmt=h("input",{class:"inp",type:"number",step:"0.01",inputmode:"decimal",value:c.amount_usd,onInput:updatePreview});
 
   const mCat=h("select",{class:"inp",onChange:()=>{
-    if(!seManual){mSs.value=getDefStart(mCat.value,c.date)||mSs.value;mSe.value=getDefEnd(mCat.value,mSs.value)||mSs.value;updateHint()}
+    if(!seManual){mSs.value=getDefStart(mCat.value,mDate.value||c.date)||mSs.value;mSe.value=getDefEnd(mCat.value,mSs.value)||mSs.value;updateHint()}
     updatePreview();syncXfer();
   }});
   CATS_LIST.forEach(cat=>{const o=h("option",{value:cat.id},cat.l);if(cat.id===c.category_id)o.selected=true;mCat.append(o)});
@@ -392,19 +432,27 @@ function openImportEditModal(candidates,idx,reviewContainer){
     updatePreview();
   }});
   const mSe=h("input",{class:"inp",type:"date",value:c.service_end,onInput:()=>{
-    seManual=true;mSe.style.borderColor="rgba(242,204,143,0.3)";syncServiceStartToEnd(mSs,mSe);updatePreview();
+    seManual=true;mSe.style.borderColor="rgba(242,204,143,0.3)";syncServiceStartToEnd(mSs,mSe);updateHint();updatePreview();
   }});
+  const seField=uiField("Service End",mSe);
   const hintSpan=h("span",{style:{color:"rgba(129,178,154,0.6)",textTransform:"none",letterSpacing:"0",fontWeight:"400",fontSize:"10px"}});
-  function updateHint(){const r=ACCRUAL_D[mCat.value];hintSpan.textContent=!seManual&&r?(r==="month"?"(Auto: full month)":`(Auto: ${r} days)`):""}
+  seField.firstChild.append(" ",hintSpan);
+  function updateHint(){const r=ACCRUAL_D[mCat.value];hintSpan.textContent=!seManual&&r?(r==="month"?"(full month)":`(${r} days)`):""}
   updateHint();
-  const seLbl=h("label",{class:"lbl"});seLbl.append("Service End ");seLbl.append(hintSpan);
-  const seField=h("div");seField.append(seLbl);seField.append(mSe);
 
   const mPt=h("select",{class:"inp"});
   fillPtSelect(mPt,{selected:c.payment_type,keep:["Transfer"]});
   acctLabelsReady().then(()=>fillPtSelect(mPt,{selected:c.payment_type,keep:["Transfer"]}));
-  const ptField=mField("Payment Account",mPt);
+  const ptField=uiField("Payment Account",mPt);
   const mTag=attachTagSuggestions(h("input",{class:"inp",type:"text",value:c.tag||""}));
+
+  // Card payments need the cash account that paid the bill; never inferred.
+  let mFund=null;
+  if(c._isCCPayment){
+    mFund=h("select",{class:"inp",onChange:()=>{mFund.style.borderColor=mFund.value?"":"var(--y)"}});
+    fillCashAcctSelect(mFund,(c._ccPaymentPair&&c._ccPaymentPair.payment_type)||"",c.payment_type);
+    mFund.style.borderColor=mFund.value?"":"var(--y)";
+  }
 
   // Same transfer controls as the Entry tab: a financial row can pair to a
   // counter-account (ATM -> Cash, Zelle -> Splitwise, etc.).
@@ -414,10 +462,9 @@ function openImportEditModal(candidates,idx,reviewContainer){
     if(mTo.value!=="Splitwise")return;
     openTransferSplitwise(c,{description:mDesc.value,amount_usd:parseFloat(mAmt.value),date:mDate.value,category_id:mCat.value,tag:mTag.value},spec=>{
       xferChk.checked=false;
-      if(!applyForm())return;
+      if(!apply(true))return;
       c._reimburse=spec;c._status="approved";
-      bg.remove();
-      renderReviewTable(reviewContainer,candidates);
+      if(hooks.onResolved)hooks.onResolved();
     });
   }});
   function fillTo(){
@@ -428,11 +475,11 @@ function openImportEditModal(candidates,idx,reviewContainer){
   }
   fillTo();
   acctLabelsReady().then(fillTo);
-  const xferChk=h("input",{type:"checkbox",style:{accentColor:"var(--b)",cursor:"pointer"},onChange:syncXfer});
+  const xferChk=h("input",{type:"checkbox",style:{accentColor:"var(--b)",cursor:"pointer",width:"18px",height:"18px"},onChange:syncXfer});
   xferChk.checked=!!c._isTransfer;
-  const xferLabel=h("label",{style:{display:"flex",alignItems:"center",gap:"6px",fontSize:"12px",color:"rgba(255,255,255,0.6)",cursor:"pointer",marginBottom:"8px"}});
+  const xferLabel=h("label",{class:"imp-check"});
   xferLabel.append(xferChk,document.createTextNode("Balance transfer / withdrawal"));
-  const toGrid=formGrid(2,uiField("To Account",mTo));
+  const toGrid=formGrid(1,uiField("To Account",mTo));
   const xferBlock=h("div",{style:{marginBottom:"14px"}});
   xferBlock.append(xferLabel,toGrid);
   function syncXfer(){
@@ -441,10 +488,14 @@ function openImportEditModal(candidates,idx,reviewContainer){
     if(!fin)xferChk.checked=false;
     const on=xferChk.checked;
     ptField.firstChild.textContent=on?"From Account":"Payment Account";
-    toGrid.style.display="";
     mTo.style.borderColor=on&&!mTo.value?"var(--y)":"";
-    syncReimb();
   }
+
+  const cbField=importCashbackField(c,mAmt);
+  const cbRow=h("div",{style:{marginBottom:"14px"}},cbField);
+  function syncCb(){cbRow.style.display=parseFloat(mAmt.value)<0&&!c._isCCPayment&&!xferChk.checked?"":"none"}
+  mAmt.addEventListener("input",syncCb);
+  xferChk.addEventListener("change",syncCb);
 
   // Accrual preview
   const previewEl=h("div",{class:"preview hidden"});
@@ -452,16 +503,16 @@ function openImportEditModal(candidates,idx,reviewContainer){
     const a=parseFloat(mAmt.value);if(isNaN(a)||!mSs.value||!mSe.value){previewEl.classList.add("hidden");return}
     if(mSe.value<mSs.value){previewEl.classList.add("hidden");return}
     const days=daysInclusive(mSs.value,mSe.value);
+    if(days<2){previewEl.classList.add("hidden");return}
     const daily=a/days;
     previewEl.classList.remove("hidden");
     previewEl.innerHTML=`<div style="font-size:10px;color:rgba(255,255,255,0.35);text-transform:uppercase;letter-spacing:0.05em;margin-bottom:8px">Accrual Preview</div>
-    <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:12px">
-      <div><div style="font-size:10px;color:rgba(255,255,255,0.25)">USD Amount</div><div style="font-size:18px;font-weight:700;color:#fff;font-family:var(--mono)">${fmtF(a)}</div></div>
-      <div><div style="font-size:10px;color:rgba(255,255,255,0.25)">Service Days</div><div style="font-size:18px;font-weight:700;color:var(--b);font-family:var(--mono)">${days}</div></div>
-      <div><div style="font-size:10px;color:rgba(255,255,255,0.25)">Daily Cost</div><div style="font-size:18px;font-weight:700;color:var(--g);font-family:var(--mono)">${fmtF(daily)}/d</div></div>
+    <div style="display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;overflow-wrap:anywhere">
+      <div><div style="font-size:10px;color:rgba(255,255,255,0.25)">USD Amount</div><div style="font-size:17px;font-weight:700;color:#fff;font-family:var(--mono)">${fmtF(a)}</div></div>
+      <div><div style="font-size:10px;color:rgba(255,255,255,0.25)">Service Days</div><div style="font-size:17px;font-weight:700;color:var(--b);font-family:var(--mono)">${days}</div></div>
+      <div><div style="font-size:10px;color:rgba(255,255,255,0.25)">Daily Cost</div><div style="font-size:17px;font-weight:700;color:var(--g);font-family:var(--mono)">${fmtF(daily)}/d</div></div>
     </div>`;
   }
-  updatePreview();
 
   // Link to Transaction section
   const linkSection=h("div",{style:{marginTop:"12px",marginBottom:"4px"}});
@@ -547,64 +598,82 @@ function openImportEditModal(candidates,idx,reviewContainer){
   renderImportLink();
   linkSection.append(linkBody);
 
-  // Action buttons
-  const btnRow=h("div",{style:{display:"grid",gridTemplateColumns:"1fr auto auto",gap:"8px",marginTop:"4px"}});
-  // Returns false when the transfer is missing a valid counter-account.
-  function applyForm(){
+  function apply(strict){
     const xfer=xferChk.checked;
-    if(xfer&&!mTo.value){alert("Pick the account this transfer pairs to first.");return false}
-    if(xfer&&mTo.value===mPt.value){alert("Pick two different accounts for a transfer.");return false}
-    c.date=mDate.value;c.description=mDesc.value;c.amount_usd=parseFloat(mAmt.value);
-    c.original_amount=c.amount_usd;c.category_id=mCat.value;
-    c.service_start=mSs.value;c.service_end=mSe.value;
+    if(strict&&xfer&&!mTo.value){alert("Pick the account this transfer pairs to first.");return false}
+    if(strict&&xfer&&mTo.value===mPt.value){alert("Pick two different accounts for a transfer.");return false}
+    if(strict&&mFund&&!mFund.value){alert("Pick the checking account used for this card payment first.");return false}
+    const amt=parseFloat(mAmt.value);
+    c.date=mDate.value||c.date;c.description=mDesc.value;
+    if(!isNaN(amt)){c.amount_usd=amt;c.original_amount=amt}
+    c.category_id=mCat.value;
+    c.service_start=mSs.value||c.date;c.service_end=mSe.value||c.service_start;
     c.payment_type=mPt.value;c.tag=mTag.value;
     c._isTransfer=xfer;
     if(xfer){
       c.service_start=c.service_end=c.date;
-      c._transferTo=mTo.value;c._transferRaw=-c.amount_usd;
+      c._transferTo=mTo.value||undefined;c._transferRaw=-c.amount_usd;
       delete c._reimburse;
     }else delete c._transferTo;
-    c.service_days=daysInclusive(c.service_start,c.service_end);
-    c.daily_cost=Math.round(c.amount_usd/c.service_days*1e6)/1e6;
+    if(mFund){
+      if(!c._ccPaymentPair)c._ccPaymentPair={description:c.description||"",payment_type:"",amount:Math.abs(c.amount_usd)};
+      c._ccPaymentPair.payment_type=mFund.value;
+    }
+    c._isCashback=cbField.read();
+    normalizeCandidateServicePeriod(c);
     return true;
   }
-  const mSave=h("button",{class:"btn",style:{background:"rgba(129,178,154,0.2)",color:"var(--g)"},onClick:()=>{
-    if(!applyForm())return;
-    c._isCashback=cbField.read();
+  function canReimburse(){
+    return !c._isCCPayment&&!xferChk.checked&&isReimbursableTxn({amount_usd:parseFloat(mAmt.value),category_id:mCat.value});
+  }
+
+  el.append(formGrid(1,descField));
+  el.append(formGrid(1,uiField("Amount (USD)",mAmt)));
+  const dc=formGrid(2,uiField("Date",mDate),uiField("Category",mCat));dc.classList.add("keep2");el.append(dc);
+  const svc=formGrid(2,uiField("Service Start",mSs),seField);svc.classList.add("keep2");el.append(svc);
+  const pt=formGrid(2,ptField,uiField("Tag",mTag));pt.classList.add("keep2");el.append(pt);
+  if(mFund)el.append(formGrid(1,uiField("Paid From",mFund,{hint:"checking account that paid this card"})));
+  el.append(cbRow,xferBlock,previewEl,linkSection);
+  syncXfer();syncCb();updatePreview();
+  return{el,apply,canReimburse};
+}
+
+function openImportEditModal(candidates,idx,reviewContainer){
+  const c=candidates[idx];
+  const bg=h("div",{class:"modal-bg",onClick:e=>{if(e.target===bg)bg.remove()}});
+  const modal=h("div",{class:"modal"});
+  const done=()=>{bg.remove();renderReviewTable(reviewContainer,candidates)};
+  const form=buildImportEditForm(candidates,idx,{onResolved:done});
+
+  const hdr=h("div",{style:{display:"flex",justifyContent:"space-between",alignItems:"flex-start",marginBottom:"20px"}});
+  hdr.append(h("h3",{style:{margin:"0"}},"Edit Transaction"),
+    h("span",{style:{cursor:"pointer",fontSize:"18px",color:"rgba(255,255,255,0.3)",lineHeight:"1"},onClick:()=>bg.remove()},"\u2715"));
+  modal.append(hdr,form.el);
+
+  const btnRow=h("div",{class:"btn-row",style:{marginTop:"4px"}});
+  const mSave=h("button",{class:"btn btn-primary",style:{background:"rgba(129,178,154,0.2)",color:"var(--g)"},onClick:()=>{
+    if(!form.apply(true))return;
     c._status="approved";
     propagateEdits(candidates,idx);
-    bg.remove();
-    renderReviewTable(reviewContainer,candidates);
+    done();
   }},"Save & Approve");
-  const mSkip=h("button",{class:"btn",style:{background:"rgba(224,122,95,0.15)",color:"var(--r)",width:"auto",padding:"12px 20px"},onClick:()=>{
-    c._status="skipped";bg.remove();renderReviewTable(reviewContainer,candidates);
+  const mSkip=h("button",{class:"btn btn-ghost",style:{background:"rgba(224,122,95,0.15)",color:"var(--r)"},onClick:()=>{
+    c._status="skipped";done();
   }},"Skip");
-  const mCancel=h("button",{class:"btn",style:{background:"rgba(255,255,255,0.04)",color:"rgba(255,255,255,0.4)",width:"auto",padding:"12px 20px"},onClick:()=>bg.remove()},"Cancel");
-  const mReimb=c._isCCPayment?null:h("button",{class:"btn",style:{background:"rgba(74,111,165,0.2)",color:"var(--b)",width:"auto",padding:"12px 20px"},onClick:()=>{
-    if(!applyForm())return;
+  const mCancel=h("button",{class:"btn btn-ghost",style:{background:"rgba(255,255,255,0.04)",color:"rgba(255,255,255,0.4)"},onClick:()=>bg.remove()},"Cancel");
+  const mReimb=c._isCCPayment?null:h("button",{class:"btn btn-ghost",style:{background:"rgba(74,111,165,0.2)",color:"var(--b)"},onClick:()=>{
+    if(!form.apply(true))return;
     bg.remove();
     openImportReimburse(c,()=>renderReviewTable(reviewContainer,candidates));
   }},c._reimburse?"Edit Split":"\uD83D\uDCB8 Reimburse");
   btnRow.append(mSave,mSkip);
   if(mReimb)btnRow.append(mReimb);
   btnRow.append(mCancel);
-  function syncReimb(){
-    if(!mReimb)return;
-    const show=!xferChk.checked&&isReimbursableTxn({amount_usd:parseFloat(mAmt.value),category_id:mCat.value});
-    mReimb.style.display=show?"":"none";
-    btnRow.style.gridTemplateColumns=show?"1fr auto auto auto":"1fr auto auto";
-  }
-  mAmt.addEventListener("input",syncReimb);
-  syncXfer();
+  function syncReimb(){if(mReimb)mReimb.style.display=form.canReimburse()?"":"none"}
+  form.el.addEventListener("input",syncReimb);
+  form.el.addEventListener("change",syncReimb);
+  syncReimb();
 
-  modal.append(mRow(mField("Date",mDate),descField));
-  modal.append(mRow(mField("Category",mCat),mField("Amount (USD)",mAmt)));
-  modal.append(mRow(mField("Service Start",mSs),seField));
-  const cbField=importCashbackField(c,mAmt);
-  modal.append(mRow(ptField,mField("Tag",mTag),cbField));
-  modal.append(xferBlock);
-  modal.append(previewEl);
-  modal.append(linkSection);
   modal.append(btnRow);
   bg.append(modal);
   document.body.append(bg);
