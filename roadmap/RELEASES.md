@@ -9,6 +9,18 @@
 
 ## 🚀 Releases
 
+### v3.4 — Dec 9, 2026
+
+#### v3.4.0
+<sub>Review imported transactions on your phone, one at a time</sub>
+
+##### Features
+- **One-at-a-time import review (FEA-129C)** — On a phone, Review one by one opens a full-screen page per imported transaction (CSV, PDF or Bank feed): status and AI confidence, the amount, duplicate and skip notes, Claude's hints, and the full edit form (description, amount, date, category, service period, account, tag, cashback, transfer account, link, split). Skip and Approve sit at the bottom with previous and next; Approve moves to the next row still to review, and card payments and transfers can't be approved until their account is picked. A done page shows the counts and saves the approved rows through the usual Save Approved steps. The desktop edit modal uses the same form (`buildImportEditForm`), which adds the Paid From account for card payments. (~28,000 tokens)
+- **Phone import list** — The review table becomes a card list on phones: tap the circle to approve or skip, tap the card to open that row in the one-at-a-time review. Rows still missing an account are flagged in yellow. (~4,000 tokens)
+
+##### Fixes
+- **Edit forms on iPhone** — Date fields no longer spill into the next column (iOS gives date inputs a minimum width), and paired fields use the UI kit grid so nothing overlaps. The ledger edit sheet no longer shows "Edit Transaction", the close button and Save twice, and puts description and amount on their own rows. The accrual preview only appears for multi-day service periods, and the cashback box no longer shows on card payments and transfers. (~6,000 tokens)
+
 ### v3.3 — Dec 8, 2026
 
 #### v3.3.1

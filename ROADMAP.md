@@ -1,12 +1,24 @@
 # Disciplan — Roadmap & Feedback Tracker
 
-**Last updated:** Dec 8, 2026 | [disciplan.netlify.app](https://disciplan.netlify.app) | Stack: index.html + js/*.js modules + Chart.js + Supabase
+**Last updated:** Dec 9, 2026 | [disciplan.netlify.app](https://disciplan.netlify.app) | Stack: index.html + js/*.js modules + Chart.js + Supabase
 
 ---
 
 
 
 ## 🚀 Releases
+
+### v3.4 — Dec 9, 2026
+
+#### v3.4.0
+<sub>Review imported transactions on your phone, one at a time</sub>
+
+##### Features
+- **One-at-a-time import review (FEA-129C)** — On a phone, Review one by one opens a full-screen page per imported transaction (CSV, PDF or Bank feed): status and AI confidence, the amount, duplicate and skip notes, Claude's hints, and the full edit form (description, amount, date, category, service period, account, tag, cashback, transfer account, link, split). Skip and Approve sit at the bottom with previous and next; Approve moves to the next row still to review, and card payments and transfers can't be approved until their account is picked. A done page shows the counts and saves the approved rows through the usual Save Approved steps. The desktop edit modal uses the same form (`buildImportEditForm`), which adds the Paid From account for card payments. (~28,000 tokens)
+- **Phone import list** — The review table becomes a card list on phones: tap the circle to approve or skip, tap the card to open that row in the one-at-a-time review. Rows still missing an account are flagged in yellow. (~4,000 tokens)
+
+##### Fixes
+- **Edit forms on iPhone** — Date fields no longer spill into the next column (iOS gives date inputs a minimum width), and paired fields use the UI kit grid so nothing overlaps. The ledger edit sheet no longer shows "Edit Transaction", the close button and Save twice, and puts description and amount on their own rows. The accrual preview only appears for multi-day service periods, and the cashback box no longer shows on card payments and transfers. (~6,000 tokens)
 
 ### v3.3 — Dec 8, 2026
 
@@ -1035,7 +1047,6 @@
 | ID | Item | Type | Priority | Details |
 |----|------|------|----------|---------|
 | FEA-09 | **Plaid Integration** | Feature | High | Phase 4 of FEA-129: Plaid linked inside Disciplan, tokens server-side, cron edge function calling `ingest_bank_feed` with `source='plaid_direct'`. Removes the manual Claude sync for Mark and Shilpa. |
-| FEA-129C | **Mobile import review** | Feature | Low | Phone card layout for the shared import review table (Bank feed + CSV). |
 | FEA-13 | **Income Tracking & Net Savings** | Feature | Medium | Already partially done (IS shows income + savings rate). Could integrate deeper with Investments tab for full financial picture. |
 | FEA-17 | **Recurring Transaction Templates** | Feature | Low | Auto-generate recurring expenses (rent, subscriptions) each month instead of manual entry. Would reduce data entry burden before Plaid is live. |
 | FEA-25 | **Live Stock Prices in Portfolio** | Feature | High | Fetch real-time (or daily-close) stock/ETF/crypto prices from a free API and display live market values on the Portfolio tab. Currently portfolio valuations are static snapshots — this would show up-to-date prices alongside cost basis for accurate unrealized gain/loss. API options: Yahoo Finance (unofficial), Alpha Vantage (free tier: 25 req/day), Finnhub, or Twelve Data. Implementation: (1) on Portfolio tab load, collect unique ticker symbols from `investment_lots`, (2) batch-fetch current prices, (3) compute live market value per lot/symbol/account (shares × current price), (4) update KPI cards (Market Value, Unrealized Gain, Total Return %) with live figures, (5) show "as of" timestamp and a manual refresh button. Considerations: API rate limits (cache prices for 15 min), handle market-hours vs after-hours, crypto tickers may need different API, Schwab 401K has no ticker (keep hardcoded or manual). |
@@ -1044,12 +1055,13 @@
 ---
 
 <details>
-<summary><strong>✅ Completed</strong> (176 items)</summary>
+<summary><strong>✅ Completed</strong> (177 items)</summary>
 
 
 
 | ID | Item | Type | Completed |
 |----|------|------|-----------|
+| FEA-129C | **Mobile import review** — One-at-a-time full-screen review on phones (shared `buildImportEditForm`, Skip / Approve, Save at the end), a card list in place of the review table, and iOS date-input and ledger edit sheet fixes. | Feature → Done | Dec 9 |
 | FEA-129D | **Bank reconciliation + missing-transaction diagnostics** — Balance Sheet dots and bank-vs-Disciplan lines, an Import card status line, and a diagnostics sheet (gap trend and history, waiting/dismissed/covered/ledger-only rows, one- and two-row gap matches) backed by `bank_feed_diagnostics`. Manual fixes only. | Feature → Done | Dec 8 |
 | FEA-129B | **Bank feed input in statement import** — Staged Plaid rows become statement rows and run through the existing AI, dedup, transfer, Zelle and card-payment steps, review table and `commitImport`; Claude's hints set tags, service periods and links; saved and skipped rows write back to staging. | Feature → Done | Dec 8 |
 | FEA-129A | **Bank feed: staging schema + ingest RPC** — `bank_account_map`, `bank_feed_txns`, `bank_balance_checks`, `bank_sync_runs` plus `ingest_bank_feed` (idempotent, posted-only, auto-cover of ledger/payslip/card-payment matches, balance check), `bank_feed_state` and `map_bank_account`. Applied via the Management API with its `schema_migrations` row. | Feature → Done | Dec 7 |
