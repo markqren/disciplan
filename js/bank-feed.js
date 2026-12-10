@@ -3,7 +3,7 @@
 // synthetic statement row for its BANK_PROFILES layout and goes through
 // transformCSVRow unchanged. Plaid's sign matches amount_usd (positive = out).
 
-const BANK_FEED_PROFILES=["chase","chase_checking","amex","bilt","apple"];
+const BANK_FEED_PROFILES=["chase","chase_checking","amex","bilt","apple","wells_fargo"];
 const BANK_FEED_PFC_CAT={FOOD_AND_DRINK:"Food & Drink",GENERAL_MERCHANDISE:"Shopping",TRAVEL:"Travel",TRANSPORTATION:"Travel",ENTERTAINMENT:"Entertainment",RENT_AND_UTILITIES:"Bills & Utilities",MEDICAL:"Health & Wellness",PERSONAL_CARE:"Health & Wellness",HOME_IMPROVEMENT:"Home"};
 // Mirrors disciplan.bank_feed_is_card_payment and chase_checking classifyRow.
 const BANK_FEED_CARD_PAY_RE=/PAYMENT TO CHASE CARD ENDING|CHASE CREDIT CRD\s+(AUTOPAY|EPAY|RETRY PYMT)|AMERICAN EXPRESS ACH PMT|APPLECARD GSBANK|WF CREDIT CARD\s+AUTO PAY|WELLS FARGO CARD|BILT CARD|ORIG CO NAME:BILT/;
@@ -44,6 +44,10 @@ function bankFeedRow(f,profileName){
   const name=f.name||f.merchant_name||"";
   if(profileName==="chase_checking"){
     return{"Posting Date":bankFeedMDY(f.date),Description:name,Amount:String(-amt),Type:bankFeedCheckingType(f)};
+  }
+  if(profileName==="wells_fargo"){
+    // No Type column in the WF export; _cardPayment carries Plaid's card-payment read to classifyRow.
+    return{DATE:bankFeedMDY(f.date),DESCRIPTION:name,AMOUNT:String(-amt),"CHECK #":"",STATUS:"Posted",_cardPayment:amt>0&&bankFeedIsCardPayment(f)};
   }
   const date=bankFeedMDY(f.authorized_date||f.date);
   const cat=bankFeedBankCategory(f);
@@ -115,6 +119,33 @@ function applyBankFeedHints(candidates,tagNames,linkInfo){
       c._linkToTransactionId=lid;
       c._linkToGroupId=linkInfo[lid].transaction_group_id||null;
     }
+  }
+}
+
+// Emailed rows (FEA-129E) come without Claude's trip hints, so suggest the trip
+// whose dates cover the purchase. Only the owner's own (or unowned) trips set the
+// tag; another member's trip just gets a note. Runs after applyAIResults.
+const BANK_FEED_NO_TRIP_CATS=new Set(["rent","utilities","financial","income","investment","adjustment"]);
+function suggestBankFeedTrips(candidates,tagRows,owner){
+  const trips=(tagRows||[]).filter(t=>t.start_date&&t.end_date&&(t.tag_type==="trip"||t.tag_type==="event")
+    &&bankFeedDayDiff(t.start_date,t.end_date)<45);
+  if(!trips.length)return;
+  const len=t=>bankFeedDayDiff(t.start_date,t.end_date);
+  for(const c of candidates){
+    const f=c._feedRow;
+    if(!f||f.source!=="plaid_email"||c._hints||c._status==="skipped"||!(c.amount_usd>0))continue;
+    if(c._isTransfer||c._isCCPayment||c._isBillPay||c._isPayroll||c._isRent||c._isCredit)continue;
+    if(BANK_FEED_NO_TRIP_CATS.has(c.category_id)||daysInclusive(c.service_start,c.service_end)>31)continue;
+    const d=f.authorized_date||f.date;
+    const hits=trips.filter(t=>d>=t.start_date&&d<=t.end_date).sort((a,b)=>len(a)-len(b));
+    if(!hits.length)continue;
+    const mine=hits.find(t=>!t.owner||t.owner===owner);
+    const t=mine||hits[0];
+    const span=fmtServiceSpan(t.start_date,t.end_date);
+    const who=t.owner?t.owner.charAt(0).toUpperCase()+t.owner.slice(1):"";
+    c._hints=mine
+      ?{source:"disciplan_tags",confidence:"medium",tag:t.name,note:`Dated during ${t.name} (${span})`}
+      :{source:"disciplan_tags",confidence:"medium",note:`Dated during ${who}'s ${t.name} trip (${span}); add the tag if you were there`};
   }
 }
 
@@ -257,10 +288,11 @@ async function buildBankFeedReview(acct,bulkTag,onStatus){
   applyAIResults(candidates,results,subs);
   const linkIds=[...new Set(candidates.map(c=>c._hints&&c._hints.link&&Number(c._hints.link.txn_id)).filter(Boolean))];
   const[tagRows,links]=await Promise.all([
-    sb("tags?select=name").catch(()=>[]),
+    sb("tags?select=name,start_date,end_date,tag_type,owner").catch(()=>[]),
     linkIds.length?sb(`transactions?id=in.(${linkIds.join(",")})&select=id,transaction_group_id`).catch(()=>[]):Promise.resolve([])
   ]);
   const linkInfo={};(links||[]).forEach(l=>{linkInfo[l.id]=l});
+  suggestBankFeedTrips(candidates,tagRows,writeOwner());
   applyBankFeedHints(candidates,new Set((tagRows||[]).map(t=>String(t.name).toLowerCase())),linkInfo);
   onStatus("Checking for duplicates...");
   await findDuplicates(candidates,pt);

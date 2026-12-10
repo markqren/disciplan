@@ -93,8 +93,62 @@ check("Chase card payment from checking: skipped bill pay",c._isBillPay&&c._stat
 c=chk({amount:-12.5,name:"REFUND FROM MERCHANT",pfc_primary:"TRANSFER_IN"});
 check("other credit: income candidate",c._isCredit&&c.amount_usd===-12.5,c);
 
-console.log("ledger safety net");
+console.log("wells fargo checking");
+const wf=f=>one(f,"wells_fargo","Wells Fargo Checking");
+c=wf({amount:64.2,name:"TRADER JOE S #236 SAN FRANCISCO CA",payment_channel:"in store",pfc_primary:"FOOD_AND_DRINK",pfc_detailed:"FOOD_AND_DRINK_GROCERIES"});
+check("debit purchase: positive expense, pending, debit checklist",c.amount_usd===64.2&&c.date==="2026-11-20"&&c._status==="pending"&&!c._isTransfer&&c._monthlyChecklistTask==="debit",c);
+c=wf({amount:-3100,name:"GOOGLE LLC PAYROLL 261120",pfc_primary:"INCOME",pfc_detailed:"INCOME_WAGES"});
+check("Google payroll: income, inflow negative",c.amount_usd===-3100&&c.category_id==="income",c);
+c=wf({amount:-2.11,name:"INTEREST PAYMENT",pfc_primary:"INCOME"});
+check("interest: income",c.amount_usd===-2.11&&c.category_id==="income",c);
+c=wf({amount:500,name:"ONLINE TRANSFER TO KANCHARLA S WAY2SAVE SAVINGS XXXXXX1234",pfc_primary:"TRANSFER_OUT"});
+check("transfer to savings: transfer to Wells Fargo Savings",c._isTransfer&&c._transferTo==="Wells Fargo Savings"&&c.amount_usd===500,c);
+c=wf({amount:120,name:"VENMO PAYMENT 1034567",pfc_primary:"TRANSFER_OUT"});
+check("Venmo: transfer to Venmo",c._isTransfer&&c._transferTo==="Venmo",c);
+c=wf({amount:980.4,name:"CHASE CREDIT CRD EPAY 261120",pfc_primary:"LOAN_PAYMENTS",pfc_detailed:"LOAN_PAYMENTS_CREDIT_CARD_PAYMENT"});
+check("Chase card payment (CSV wording): skipped",c._status==="skipped",c);
+c=wf({amount:450,name:"Chase Credit Card Payment",pfc_primary:"LOAN_PAYMENTS",pfc_detailed:"LOAN_PAYMENTS_CREDIT_CARD_PAYMENT"});
+check("card payment Plaid names differently: still skipped",c._status==="skipped",c);
+c=wf({amount:-450,name:"Chase Credit Card Payment",pfc_detailed:"LOAN_PAYMENTS_CREDIT_CARD_PAYMENT"});
+check("inflow is never a card payment skip",c._status!=="skipped"&&c.amount_usd===-450,c);
+c=wf({amount:-45,name:"ZELLE FROM PRIYA K ON 11/20",pfc_primary:"TRANSFER_IN"});
+check("Zelle in: inflow negative",c.amount_usd===-45,c);
+const wfCSV=call("parseCSV",'DATE,DESCRIPTION,AMOUNT,CHECK #,STATUS\n11/20/2026,"TRADER JOE S #236",-64.20,,Posted\n11/20/2026,"CHASE CREDIT CRD EPAY 261120",-980.40,,Posted');
+const wfProf=call("detectBankProfile",wfCSV.headers);
+check("WF CSV detected as wells_fargo",wfProf&&wfProf.name==="wells_fargo",wfProf&&wfProf.name);
+const wc=wfCSV.rows.map((r,i)=>call("transformCSVRow",r,wfProf,"Wells Fargo Checking","",i));
+c=wf({amount:64.2,name:"TRADER JOE S #236"});
+check("feed row and CSV row agree",wc[0].amount_usd===c.amount_usd&&wc[0].date===c.date&&wc[0]._status===c._status&&wc[1]._status==="skipped",{csv:wc[0],feed:c});
+
+console.log("trip suggestions for emailed rows");
+const tags=[
+  {name:"cdmx26",owner:"mark",tag_type:"trip",start_date:"2026-11-25",end_date:"2026-12-02"},
+  {name:"girlstrip",owner:"shilpa",tag_type:"trip",start_date:"2026-11-27",end_date:"2026-11-30"},
+  {name:"bub-wedding",owner:"shilpa",tag_type:"trip",start_date:"2026-09-01",end_date:"2029-02-01"},
+  {name:"rent26",owner:null,tag_type:"recurring",start_date:"2026-11-01",end_date:"2026-11-30"}];
 let cs=call("bankFeedToCandidates",[
+  feed({id:41,source:"plaid_email",date:"2026-11-28",amount:30,name:"TACOS"}),
+  feed({id:42,source:"plaid_email",date:"2026-11-26",amount:30,name:"TACOS"}),
+  feed({id:43,source:"plaid_email",date:"2026-11-10",amount:30,name:"TACOS"}),
+  feed({id:44,source:"plaid_claude",date:"2026-11-28",amount:30,name:"TACOS"}),
+  feed({id:45,source:"plaid_email",date:"2026-11-28",amount:-30,name:"REFUND"}),
+  feed({id:46,source:"plaid_email",date:"2026-11-28",amount:30,name:"PG&E"}),
+  feed({id:47,source:"plaid_email",date:"2026-11-28",amount:30,name:"X",hints:{tag:"cdmx26",confidence:"high"}})
+],"wells_fargo","Wells Fargo Checking","","shilpa");
+cs.forEach(x=>{x.category_id="restaurant"});cs[5].category_id="utilities";
+call("suggestBankFeedTrips",cs,tags,"shilpa");
+check("own short trip wins over a longer one: tag hint",cs[0]._hints&&cs[0]._hints.tag==="girlstrip"&&/Nov 27-30/.test(cs[0]._hints.note),cs[0]._hints);
+check("other member's trip: note only, no tag",cs[1]._hints&&!cs[1]._hints.tag&&/Mark's cdmx26 trip/.test(cs[1]._hints.note),cs[1]._hints);
+check("long trips and recurring tags never match",!cs[2]._hints,cs[2]._hints);
+check("Claude-synced rows untouched",!cs[3]._hints);
+check("inflows untouched",!cs[4]._hints);
+check("utilities untouched",!cs[5]._hints);
+check("existing hints kept",cs[6]._hints.confidence==="high");
+call("applyBankFeedHints",cs,new Set(["cdmx26","girlstrip"]),{});
+check("suggested tag applied by applyBankFeedHints",cs[0].tag==="girlstrip"&&cs[1].tag==="",{a:cs[0].tag,b:cs[1].tag});
+
+console.log("ledger safety net");
+cs=call("bankFeedToCandidates",[
   feed({id:11,date:"2026-11-21",authorized_date:"2026-11-19",amount:30,name:"AplPay PAR*MARUGAME"}),
   feed({id:12,date:"2026-11-21",authorized_date:"2026-11-19",amount:30,name:"AplPay PAR*MARUGAME"}),
   feed({id:13,date:"2026-11-25",amount:12,name:"Uber"})

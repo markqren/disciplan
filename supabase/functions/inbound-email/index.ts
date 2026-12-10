@@ -3,6 +3,9 @@
 // Postmark inbound address: 8e70a9e284a1705b967239e049a59b65@inbound.postmarkapp.com
 
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
+import {
+  BANK_FEED_SUBJECT, bankFeedMessageId, bankFeedReply, bankFeedReplyEmail, extractBankFeedPayload, senderEmail,
+} from "./bank-feed-email.ts";
 
 // ── Environment ──
 const WEBHOOK_SECRET = Deno.env.get("INBOUND_EMAIL_SECRET");
@@ -1489,6 +1492,43 @@ function buildCandidate(
   };
 }
 
+// The token in the payload is the credential (anyone can forge a From header);
+// bank_feed_email_receive checks it with the sender. Always 200 so Postmark doesn't retry.
+async function handleBankFeedEmail(supabase: ReturnType<typeof createClient>, payload: any): Promise<Response> {
+  const sender = senderEmail(payload);
+  const messageId = bankFeedMessageId(payload);
+  const feed = extractBankFeedPayload(payload, htmlToText);
+  let result: any;
+  if (feed) {
+    const { data, error } = await supabase.rpc("bank_feed_email_receive", {
+      p_sender: sender, p_message_id: messageId, p_subject: payload.Subject || "", p_payload: feed,
+    });
+    result = error ? { status: "error", errors: [error.message] } : data;
+  } else {
+    const { data } = await supabase.from("bank_feed_senders").select("email")
+      .eq("email", sender).eq("is_active", true).limit(1);
+    result = {
+      status: "invalid", known_sender: !!data?.length,
+      errors: ["No JSON payload found. Put the JSON object with an \"accounts\" array in the email body or attach it as bank-feed.json."],
+    };
+  }
+  console.log(`bank feed email from ${sender}: ${result?.status}${result?.duplicate ? " (duplicate)" : ""} run ${result?.run_id ?? "-"}`);
+
+  const POSTMARK_TOKEN = Deno.env.get("POSTMARK_SERVER_TOKEN");
+  const POSTMARK_FROM = Deno.env.get("POSTMARK_FROM_EMAIL");
+  if (result?.known_sender && !result?.duplicate && POSTMARK_TOKEN && POSTMARK_FROM) {
+    const res = await fetch("https://api.postmarkapp.com/email", {
+      method: "POST",
+      headers: { "X-Postmark-Server-Token": POSTMARK_TOKEN, "Content-Type": "application/json" },
+      body: JSON.stringify(bankFeedReplyEmail(payload, sender, POSTMARK_FROM, bankFeedReply(result))),
+    });
+    if (!res.ok) console.error(`bank feed reply to ${sender} failed: ${res.status} ${await res.text()}`);
+  }
+  return new Response(JSON.stringify({ ok: true, bank_feed: result?.status ?? "error" }), {
+    status: 200, headers: { "Content-Type": "application/json" },
+  });
+}
+
 // ═══════════════════════════════════════════════════════
 // Main Handler
 // ═══════════════════════════════════════════════════════
@@ -1517,6 +1557,11 @@ Deno.serve(async (req: Request): Promise<Response> => {
 
   // 3. Init Supabase client (service role — bypasses RLS)
   const supabase = createClient(SB_URL, SB_SERVICE_KEY, { db: { schema: DB_SCHEMA } });
+
+  // 3.4. Bank feed sent by a household member's Claude (FEA-129E)
+  if (subject && BANK_FEED_SUBJECT.test(subject)) {
+    return await handleBankFeedEmail(supabase, payload);
+  }
 
   // 3.5. Insight feedback reply handler
   // If this is a reply to a daily insight email, extract rating/comment,

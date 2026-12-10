@@ -135,7 +135,7 @@ wells_fargo:{detect:hd=>hd.includes("DESCRIPTION")&&hd.includes("AMOUNT")&&hd.in
     const d=(row.DESCRIPTION||"").toUpperCase();
     // CC payments — owned by the card-statement import; skip here (findCCImportMatches
     // later flags whether the card side is already in the ledger).
-    if(/CHASE CREDIT CRD\s+(EPAY|AUTOPAY|RETRY PYMT)|BILT CARD\s+PMT|AMEX EPAYMENT|AMERICAN EXPRESS/.test(d))return{_skip:"CC payment (logged via card import)"};
+    if(row._cardPayment||/CHASE CREDIT CRD\s+(EPAY|AUTOPAY|RETRY PYMT)|BILT CARD\s+PMT|AMEX EPAYMENT|AMERICAN EXPRESS/.test(d))return{_skip:"CC payment (logged via card import)"};
     // Pronto/TAV payroll — captured by the payslip import; skip (net verified separately).
     if(/TAV EMPLOYER\s+PAYROLL|PRONTO\s*AI?\s+PAYROLL/.test(d))return{_payrollSkip:true};
     // Account-to-account transfers / withdrawals — paired as a financial swap.
