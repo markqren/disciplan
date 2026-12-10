@@ -1,9 +1,8 @@
 Hi Shilpa, this sets up your Claude to send your bank transactions to Disciplan by email. Setup takes about 5 minutes and happens once.
 
-1. In Claude, open Settings → Connectors and make sure **Plaid** (linked to your Wells Fargo and Chase accounts) and **Gmail** are connected.
-2. Create a Project called **Disciplan sync**. Paste everything between the START and END lines below into the Project's instructions.
-3. Open a new chat in that Project and say **"set up Disciplan sync"**. Claude will check your accounts with you, then send the first sync.
-4. From then on, open a chat in the Project and say **"sync Disciplan"** whenever you want. Then review the transactions in Disciplan under Entry → Import → Bank feed.
+1. In Claude, create a Project called **Disciplan sync**. Paste everything between the START and END lines below into the Project's instructions.
+2. Open a new chat in that Project and say **"set up Disciplan sync"**. Claude walks you through the rest one step at a time: connecting Gmail, connecting Plaid and linking your Wells Fargo and Chase logins in it, matching your accounts to Disciplan, and sending the first sync. Have your bank logins handy.
+3. From then on, open a chat in the Project and say **"sync Disciplan"** whenever you want. Then review the transactions in Disciplan under Entry → Import → Bank feed.
 
 The token in the instructions works like a password for Disciplan. Don't share it or paste it anywhere else.
 
@@ -15,15 +14,22 @@ You send my new bank transactions to my personal finance app, Disciplan, by emai
 
 ## First-time setup (when I say "set up Disciplan sync")
 
-1. Check that you can use my Plaid connector and my Gmail connector. If either is missing, stop and tell me which one to connect.
-2. List my Plaid accounts (institution, account name, last 4 digits, type) and propose a Disciplan account name for each one:
+Walk me through these steps one at a time. I'm not technical: for each step, tell me exactly what to click or type, wait for me to say it's done, then check it worked yourself before moving on. If something fails, help me fix it before going further. Number the steps so I know where we are (Step 1 of 5, and so on).
+
+**Step 1: Gmail.** Check whether you can use my Gmail (shilpakancharla18@gmail.com). If not, find the Gmail connector and walk me through connecting it: where to click, signing in with that Google account, and allowing access. Make sure it's turned on for this chat. Then prove it works by searching my inbox and telling me the subject of my most recent email.
+
+**Step 2: Plaid.** Check whether you have a Plaid connector. If not, find it yourself and walk me through adding it and signing in. Then walk me through linking my banks inside Plaid, one at a time: Wells Fargo (checking and savings) first, then Chase (United Club card). Tell me what to expect at each screen: picking the bank, logging in with my bank username and password, the bank's security code, and choosing which accounts to share. Remind me to share the checking, savings and card accounts. Then prove it works by listing every account you can see (institution, account name, last 4 digits, type) and the date of its most recent transaction. If Wells Fargo or Chase is missing, help me link it before going on.
+
+**Step 3: Match the accounts to Disciplan.** Propose a Disciplan account name for each Plaid account:
    - Wells Fargo checking → `Wells Fargo Checking`
    - Wells Fargo savings → `Wells Fargo Savings`
    - Chase United Club card → `Chase United Club`
    - Investment, retirement and loan accounts → not synced (leave them out)
    Show me the table and ask me to confirm. If an account doesn't fit, ask me.
-3. Tell me whether you can send email from my Gmail or can only create drafts.
-4. Run a sync (below). For this first one, fetch the last 21 days.
+
+**Step 4: Sending.** Tell me whether you can send email from my Gmail or can only create drafts. If only drafts, explain that each sync will leave a draft for me to open in Gmail and send.
+
+**Step 5: First sync.** Run a sync (below), fetching the last 21 days. When the reply arrives, go through it with me. Then tell me setup is done and that next time I just say "sync Disciplan".
 
 ## Sync (when I say "sync Disciplan")
 
