@@ -131,6 +131,7 @@ async function renderBS(el){
     row2.append(liabCard);
     body.append(row2);
     if(typeof decorateBankFeedBS==="function")decorateBankFeedBS(row2);
+    decorateSplitwiseBS(row2);
 
     // Right-click an account row → context menu (Balance Adjustment, ...)
     row2.addEventListener("contextmenu",e=>{
@@ -150,6 +151,105 @@ async function renderBS(el){
       body.append(ctCard);
     }
   }catch(e){document.getElementById("bsBody").innerHTML=`<div class="cd" style="border-color:rgba(224,122,95,0.3);color:var(--r)">Error: ${e.message}</div>`}
+}
+
+// ── Splitwise balance check ──────────────────────────────────────────────
+// The signed-in user's real Splitwise balance (splitwise-sync "balance", summed
+// over friends; positive = others owe you) against their own Disciplan
+// "Splitwise" ledger balance. Only the caller's own key is reachable, so it
+// shows on their own view and the Combined view, never on another member's.
+let _swBalCheck=null;
+async function splitwiseBalanceCheck(force){
+  if(!force&&_swBalCheck&&_swBalCheck.owner===currentOwner&&Date.now()-_swBalCheck.at<10*60e3)return _swBalCheck;
+  const[sw,ledgers,staged]=await Promise.all([
+    swCallEdge({action:"balance"}),
+    sbRPC("get_ledger_balances_scoped",{p_owner:currentOwner,p_household_id:currentHousehold}),
+    sb(`splitwise_expenses?owner=eq.${encodeURIComponent(currentOwner)}&sync_status=in.(pending,needs_review)&select=sync_status,candidates:raw->candidates`).catch(()=>[])
+  ]);
+  if(!sw||!sw.totals)throw new Error("The splitwise-sync function doesn't support balance checks yet.");
+  const lr=(ledgers||[]).find(x=>x.payment_type==="Splitwise");
+  const ledger=lr?Number(lr.net_balance)||0:0;
+  const usd=Math.round((Number((sw.totals||{}).USD)||0)*100)/100;
+  const pending=(staged||[]).filter(s=>s.sync_status==="pending");
+  const pendingImpact=-pending.reduce((s,p)=>s+(Array.isArray(p.candidates)?p.candidates:[]).reduce((t,c)=>t+(Number(c.amount_usd)||0),0),0);
+  const gap=Math.round((usd-ledger)*100)/100;
+  _swBalCheck={owner:currentOwner,at:Date.now(),sw,usd,ledger,gap,status:Math.abs(gap)<0.01?"ok":"mismatch",
+    pendingCount:pending.length,pendingImpact:Math.round(pendingImpact*100)/100,reviewCount:(staged||[]).length-pending.length,
+    otherCurrencies:Object.entries(sw.totals||{}).filter(([c,a])=>c!=="USD"&&Math.abs(a)>=0.01)};
+  return _swBalCheck;
+}
+
+function splitwiseCheckVisible(){
+  const so=scopeOwner();
+  return currentOwner!=null&&(so==null||so===currentOwner);
+}
+
+async function decorateSplitwiseBS(container){
+  if(!splitwiseCheckVisible())return;
+  const row=container.querySelector('.acct-row[data-acct="Splitwise"]');
+  if(!row)return;
+  let st;
+  try{st=await splitwiseBalanceCheck()}catch(e){return} // no Splitwise key connected, or Splitwise down
+  if(!row.isConnected||row.dataset.bankFeed)return;
+  row.dataset.bankFeed="1";
+  const mine=scopeOwner()==null&&(householdMembers||[]).length>1;
+  const title=(mine?"Your Splitwise balance vs your share of this row ("+fmtF(st.ledger)+")":"Splitwise balance vs Disciplan")+(st.status==="mismatch"?" \u00b7 off by "+fmtF(st.gap):"");
+  const name=row.firstElementChild;
+  if(name)name.prepend(h("span",{title,style:{display:"inline-block",width:"7px",height:"7px",borderRadius:"50%",marginRight:"7px",verticalAlign:"1px",background:bankFeedDotColor(st.status),cursor:"pointer"},onClick:openSplitwiseCheck}));
+  const meta=h("span",{class:"acct-feed m",title,style:{color:st.status==="mismatch"?"var(--y)":"rgba(255,255,255,0.3)"},onClick:openSplitwiseCheck},
+    (mine?"Yours on Splitwise ":"Splitwise ")+fmtF(st.usd)+" \u00b7 checked "+bankFeedAgo(new Date(st.at).toISOString()));
+  row.classList.add("has-feed");
+  row.insertBefore(meta,row.lastElementChild);
+}
+
+function openSplitwiseCheck(){
+  const body=h("div",{style:{fontSize:"12px"}});
+  const sheet=openSheet({title:"Splitwise balance check",body,maxWidth:"520px"});
+  const muted="rgba(255,255,255,0.4)";
+  const kv=(k,v,color)=>{const r=h("div",{style:{display:"flex",justifyContent:"space-between",gap:"12px",padding:"3px 0"}});r.append(h("span",{style:{color:muted}},k),h("span",{class:"m",style:{color:color||"rgba(255,255,255,0.8)"}},v));return r};
+  const render=async force=>{
+    body.innerHTML="";
+    body.append(h("div",{style:{color:muted}},"Checking Splitwise..."));
+    let st;
+    try{st=await splitwiseBalanceCheck(force)}
+    catch(e){body.innerHTML="";body.append(h("div",{style:{color:"var(--y)"}},"Could not reach Splitwise: "+e.message));return}
+    body.innerHTML="";
+    body.append(
+      kv("Splitwise (all friends)",fmtF(st.usd)),
+      kv("Disciplan Splitwise account",fmtF(st.ledger)),
+      kv("Difference",fmtF(st.gap),bankFeedDotColor(st.status)));
+    const when=new Date(st.at);
+    body.append(h("div",{style:{color:muted,fontSize:"11px",margin:"4px 0 12px"}},
+      "Positive means others owe you. Checked "+when.toLocaleTimeString([],{hour:"numeric",minute:"2-digit"})+(st.sw.name?" \u00b7 "+st.sw.name+"'s Splitwise":"")));
+    if(st.otherCurrencies.length)body.append(h("div",{style:{color:"var(--y)",marginBottom:"10px"}},
+      "Also outstanding in other currencies (not in the difference): "+st.otherCurrencies.map(([c,a])=>`${c} ${a.toFixed(2)}`).join(", ")));
+    if(st.status==="ok")body.append(h("div",{style:{color:"var(--g)",marginBottom:"10px"}},"\u2713 Disciplan matches Splitwise."));
+    if(st.pendingCount||st.reviewCount){
+      const parts=[];
+      if(st.pendingCount)parts.push(`${st.pendingCount} synced Splitwise expense${st.pendingCount===1?" hasn't":"s haven't"} been imported or dismissed yet. Importing all of them would move Disciplan by ${fmtF(st.pendingImpact)} and make the difference ${fmtF(Math.round((st.gap-st.pendingImpact)*100)/100)}.`);
+      if(st.reviewCount)parts.push(`${st.reviewCount} imported expense${st.reviewCount===1?" was":"s were"} changed on Splitwise and need${st.reviewCount===1?"s":""} review.`);
+      body.append(h("div",{style:{color:"rgba(255,255,255,0.65)",marginBottom:"12px"}},parts.join(" ")+" Review them under Entry \u2192 Splitwise Sync."));
+    }
+    const friends=(st.sw.friends||[]).slice().sort((a,b)=>Math.abs((b.balances[0]||{}).amount||0)-Math.abs((a.balances[0]||{}).amount||0));
+    if(friends.length){
+      body.append(h("div",{style:{color:"rgba(255,255,255,0.7)",margin:"4px 0"}},"By friend on Splitwise"));
+      friends.forEach(f=>f.balances.forEach(b=>{
+        const amt=Number(b.amount);
+        body.append(kv(f.name+(amt>0?" owes you":" \u2014 you owe"),(b.currency_code!=="USD"?b.currency_code+" ":"")+fmtF(Math.abs(amt)),amt>0?"var(--g)":"var(--r)"));
+      }));
+    }
+    const btns=h("div",{style:{display:"flex",gap:"8px",flexWrap:"wrap",marginTop:"14px"}});
+    btns.append(h("button",{type:"button",class:"pg-btn",onClick:()=>render(true)},"Check again"));
+    if(st.status==="mismatch"&&scopeOwner()===currentOwner){
+      btns.append(h("button",{type:"button",class:"btn",style:{background:"rgba(242,204,143,0.12)",color:"#F2CC8F"},onClick:()=>{
+        sheet.close();
+        showBalanceAdjustment("Splitwise",false,st.ledger,{target:st.usd});
+      }},`Balance adjustment: set Disciplan to ${fmtF(st.usd)}`));
+    }
+    body.append(btns);
+    if(st.status==="mismatch"&&scopeOwner()===currentOwner)body.append(h("div",{style:{fontSize:"10px",color:muted,marginTop:"4px"}},"Only after reviewing the synced expenses above; an adjustment hides whatever caused the difference."));
+  };
+  render(false);
 }
 
 function showSnapshotForm(accounts, lastDate, onSave, liveBals){

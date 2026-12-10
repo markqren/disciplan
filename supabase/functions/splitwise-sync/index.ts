@@ -419,6 +419,30 @@ Deno.serve(async (req) => {
     }
   }
 
+  // Outstanding balance across all friends (group and non-group debts), per
+  // currency. Positive = others owe you, the same sign as the Disciplan
+  // "Splitwise" ledger balance (-SUM(amount_usd)).
+  if (action === "balance") {
+    try {
+      const r = await fetch(`${SW_BASE}/get_friends`, { headers: { Authorization: `Bearer ${swKey}` } });
+      if (!r.ok) return json({ error: "Splitwise get_friends failed", detail: await r.text() }, 502);
+      const d = await r.json();
+      const totals: Record<string, number> = {};
+      // deno-lint-ignore no-explicit-any
+      const friends = (Array.isArray(d?.friends) ? d.friends : []).map((f: any) => {
+        // deno-lint-ignore no-explicit-any
+        const balances = (Array.isArray(f.balance) ? f.balance : []).map((b: any) => ({
+          currency_code: String(b.currency_code || "USD"), amount: round2(b.amount),
+        })).filter((b: { amount: number }) => Math.abs(b.amount) >= 0.01);
+        for (const b of balances) totals[b.currency_code] = round2((totals[b.currency_code] || 0) + b.amount);
+        return { id: f.id, name: [f.first_name, f.last_name].filter(Boolean).join(" ") || f.email || `Friend ${f.id}`, balances };
+      }).filter((f: { balances: unknown[] }) => f.balances.length);
+      return json({ status: "ok", owner: ownerKey, name: acctName, as_of: new Date().toISOString(), totals, friends });
+    } catch (e) {
+      return json({ error: "Splitwise request failed", detail: String(e) }, 502);
+    }
+  }
+
   if (action === "groups") {
     try {
       const r = await fetch(`${SW_BASE}/get_groups`, {
