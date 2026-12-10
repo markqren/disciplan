@@ -11,6 +11,15 @@
 
 ### v3.4 — Dec 9, 2026
 
+#### v3.4.2
+<sub>Shilpa's bank feed by email, and a Splitwise balance check</sub>
+
+##### Features
+- **Bank feed by email (FEA-129E)** — Shilpa's Claude, which has no Supabase access, emails her Plaid transactions as JSON with a sync token to the Postmark inbound address (subject "Disciplan bank feed"). `inbound-email` hands it to `bank_feed_email_receive`, which checks the sender and the token (only its hash is stored), ignores repeats of the same email, links a new bank account when her Claude names one of her own checking, savings or card accounts (never one linked to someone else), and stages the rows under her name through the same checks as Mark's sync. Disciplan replies in the thread with new and waiting counts, balance gaps, accounts it couldn't sync and why, and where to start the next fetch. Setup message for her Claude, which walks her through connecting Gmail and Plaid: `references/FEA-129E-shilpa-claude-sync.md`. (~35,000 tokens)
+- **Wells Fargo in the bank feed** — Wells Fargo checking and savings rows import through the same rules as her Wells Fargo CSV, and card payments Plaid recognizes under other names are skipped like the CSV's. (~4,000 tokens)
+- **Trip suggestions for emailed rows** — A purchase dated during one of her own trips (45 days or shorter) gets that trip's tag suggested; during another member's trip it gets a note instead of the tag. (~3,000 tokens)
+- **Splitwise balance check** — The Balance Sheet's Splitwise row shows your real Splitwise balance (all friends, from your Splitwise key) next to Disciplan's, with a green or yellow dot. Tapping it shows the difference, who owes what, synced Splitwise expenses not imported yet and what importing them would change, and an optional balance adjustment. (~9,000 tokens)
+
 #### v3.4.1
 <sub>Several tags per transaction, and HealthEquity FSA and HSA as real accounts</sub>
 
