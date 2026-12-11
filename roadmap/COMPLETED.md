@@ -2,13 +2,14 @@
   ✅ SOURCE OF TRUTH — edit this file directly.
   After editing: run `bash scripts/build-roadmap.sh` to regenerate ROADMAP.md.
   ROADMAP.md is a generated artifact — never edit it directly.
-  Usage: grep FEA-NNN roadmap/COMPLETED.md   (140 items total)
+  Usage: grep FEA-NNN roadmap/COMPLETED.md   (141 items total)
 -->
 
 # Completed Items
 
 | ID | Item | Type | Completed |
 |----|------|------|-----------|
+| FEA-129E | **Bank feed for Shilpa via email** — Her Claude emails the Plaid payload with a sync token to the Postmark inbound address; `bank_feed_email_receive` checks sender and token hash, dedupes by Message-ID, links her own bank and card accounts by label (never one mapped to someone else) and stages rows as `plaid_email`; `inbound-email` replies with the summary and next fetch dates. Adds the `wells_fargo` bank feed adapter and trip-tag suggestions for emailed rows. | Feature → Done | Dec 10 |
 | FEA-129C | **Mobile import review** — One-at-a-time full-screen review on phones (shared `buildImportEditForm`, Skip / Approve, Save at the end), a card list in place of the review table, and iOS date-input and ledger edit sheet fixes. | Feature → Done | Dec 9 |
 | FEA-129D | **Bank reconciliation + missing-transaction diagnostics** — Balance Sheet dots and bank-vs-Disciplan lines, an Import card status line, and a diagnostics sheet (gap trend and history, waiting/dismissed/covered/ledger-only rows, one- and two-row gap matches) backed by `bank_feed_diagnostics`. Manual fixes only. | Feature → Done | Dec 8 |
 | FEA-129B | **Bank feed input in statement import** — Staged Plaid rows become statement rows and run through the existing AI, dedup, transfer, Zelle and card-payment steps, review table and `commitImport`; Claude's hints set tags, service periods and links; saved and skipped rows write back to staging. | Feature → Done | Dec 8 |
