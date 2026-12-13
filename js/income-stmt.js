@@ -862,17 +862,11 @@ async function renderIS(el){
       });
     });
 
-    // Subscriptions card (collapsed by default)
+    // Subscriptions card (collapsed by default) — full portal lives in the Ledger
     try{
-      const subs=await fetchSubscriptions();
+      const subs=(await fetchSubscriptionList()).filter(s=>s.status==="active");
       if(subs.length){
-        const today=new Date();
-        const sixtyAgo=new Date(today-60*864e5).toISOString().slice(0,10);
-        const active=subs.filter(s=>s.last_date>=sixtyAgo);
-        const stopped=subs.filter(s=>s.last_date<sixtyAgo);
-        const moCost=active.reduce((s,x)=>s+parseFloat(x.typical_amount),0);
-        const sorted=[...active.sort((a,b)=>b.typical_amount-a.typical_amount),...stopped.sort((a,b)=>b.typical_amount-a.typical_amount)];
-
+        const moCost=subs.reduce((s,x)=>s+subNum(x.monthly_amount),0);
         const subCard=h("div",{class:"cd"});
         let expanded=false;
         const hdr=h("div",{style:{display:"flex",justifyContent:"space-between",alignItems:"center",cursor:"pointer"},onClick:()=>{
@@ -881,43 +875,12 @@ async function renderIS(el){
           arrow.textContent=expanded?"\u25BE":"\u25B8";
         }});
         const arrow=h("span",{style:{color:"rgba(255,255,255,0.3)",marginRight:"8px",fontSize:"12px"}},"\u25B8");
-        hdr.append(h("h3",{style:{margin:0,display:"flex",alignItems:"center"}},[arrow,"Subscriptions"]));
-        hdr.append(h("span",{style:{fontSize:"11px",color:"rgba(255,255,255,0.35)"}},`${active.length} active \u00b7 ${fmtN(moCost)}/mo`));
+        hdr.append(h("h3",{style:{margin:0,display:"flex",alignItems:"center"}},[arrow,"Subscriptions & bills"]));
+        hdr.append(h("span",{style:{fontSize:"11px",color:"rgba(255,255,255,0.35)"}},`${subs.length} active \u00b7 ${fmtN(moCost)}/mo`));
         subCard.append(hdr);
-
         const subBody=h("div",{style:{display:"none",marginTop:"14px"}});
-
-        // KPI row
-        const kpis=h("div",{class:"g4",style:{marginBottom:"12px"}});
-        kpis.append(statCard("\uD83D\uDD04","active",String(active.length),"var(--g)"));
-        kpis.append(statCard("\uD83D\uDCB5","monthly",fmtN(moCost),"var(--b)"));
-        kpis.append(statCard("\uD83D\uDCC5","annual",fmtN(moCost*12),"var(--y)"));
-        kpis.append(statCard("\u23F9","stopped",String(stopped.length),"var(--r)"));
-        subBody.append(kpis);
-
-        // Table
-        const tWrap=h("div",{style:{overflowX:"auto"}});
-        const tbl=h("table",{class:"is-tbl"});
-        tbl.innerHTML=`<thead><tr><th>Merchant</th><th class="r">Monthly</th><th>Category</th><th class="hide-m">Payment</th><th class="hide-m">Last Charged</th><th>Status</th></tr></thead>`;
-        const tbody=document.createElement("tbody");
-        for(const s of sorted){
-          const isActive=s.last_date>=sixtyAgo;
-          const badge=isActive
-            ?`<span style="background:rgba(129,178,154,0.15);color:var(--g);padding:1px 6px;border-radius:3px;font-size:10px">Active</span>`
-            :`<span style="background:rgba(224,122,95,0.15);color:var(--r);padding:1px 6px;border-radius:3px;font-size:10px">Stopped</span>`;
-          const tr=document.createElement("tr");
-          tr.style.opacity=isActive?"1":"0.5";
-          tr.style.cursor="pointer";
-          tr.addEventListener("click",()=>showSubHistory(s.merchant,s.sample_description));
-          tr.innerHTML=`<td style="color:rgba(255,255,255,0.8);font-size:12px">${s.sample_description||s.merchant}</td>`
-            +`<td class="r m">${fmtF(s.typical_amount)}</td>`
-            +`<td><span style="display:inline-block;width:8px;height:8px;border-radius:2px;background:${CC[s.category_id]||"#555"};margin-right:4px;vertical-align:middle"></span><span style="font-size:11px;color:rgba(255,255,255,0.5)">${s.category_id}</span></td>`
-            +`<td class="hide-m" style="color:rgba(255,255,255,0.4);font-size:11px">${s.payment_type}</td>`
-            +`<td class="hide-m m" style="color:rgba(255,255,255,0.4)">${fmtD(s.last_date)}</td>`
-            +`<td>${badge}</td>`;
-          tbody.append(tr);
-        }
-        tbl.append(tbody);tWrap.append(tbl);subBody.append(tWrap);
+        subBody.append(subList(subs,()=>renderContent()));
+        subBody.append(h("button",{class:"pg-btn",style:"margin-top:10px",onClick:()=>{state.tab="ledger";state.ledgerView="subs";history.replaceState(null,null,"#ledger");renderTabs();renderContent()}},"Open in Ledger \u2192"));
         subCard.append(subBody);body.append(subCard);
       }
     }catch(subErr){console.warn("Subscription card error:",subErr)}

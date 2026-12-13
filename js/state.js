@@ -8,7 +8,7 @@ function dcGet(k){return Object.prototype.hasOwnProperty.call(_dc,k)?_dc[k]:null
 function dcSet(k,v){_dc[k]=v}
 function dcDel(...keys){keys.forEach(k=>delete _dc[k])}
 // Call after any transaction mutation (invalidates IS, cross-year, BS)
-function dcInvalidateTxns(){for(const k in _dc)if(k.startsWith("is_")||k.startsWith("tax_all_"))delete _dc[k];['crossyear','bs'].forEach(k=>delete _dc[k])}
+function dcInvalidateTxns(){for(const k in _dc)if(k.startsWith("is_")||k.startsWith("tax_all_")||k.startsWith("subs_"))delete _dc[k];['crossyear','bs'].forEach(k=>delete _dc[k])}
 // Call after any portfolio mutation (lots, prices)
 function dcInvalidatePortfolio(){delete _dc['portfolio']}
 // Clear the entire in-session cache (e.g. when switching person view, since

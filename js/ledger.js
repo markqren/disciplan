@@ -786,6 +786,7 @@ async function doBatchLink(txns,onDone){
 
 async function renderLedger(el){
   const PS=50;
+  if(state.ledgerView==="subs"){await renderSubscriptionPortal(el);return}
   if(!state.lf)state.lf={cat:"",pt:"",tag:"",dfrom:"",dto:"",q:"",subsOnly:false};
   if(!_linkScanDone){_linkScanDone=true;scanForReimbursementLinks().catch(e=>console.error("Ledger link scan:",e))}
   const f=state.lf;
@@ -793,9 +794,6 @@ async function renderLedger(el){
   // Cache tags for cross-tab navigation + filter dropdown
   const tagMap={};let tagNames=[];
   const tagFetch=sb("tags?order=start_date.desc").then(rows=>{for(const r of rows){tagMap[r.name]=r};tagNames=rows.map(r=>r.name)});
-  // Cache subscription merchants for badge + filter
-  let subMerchants=new Set();
-  const subFetch=fetchSubscriptions().then(subs=>{subMerchants=new Set(subs.map(s=>s.merchant))});
   // Cache the viewer's accounts so the payment-type filter only lists payment
   // types they actually hold (scoped to the active owner/household view).
   let acctLabels=[];
@@ -915,9 +913,13 @@ async function renderLedger(el){
   const clr=h("button",{class:"pg-btn",title:"Clear filters",style:"font-size:11px",onClick:()=>{state.lf={cat:"",pt:"",tag:"",dfrom:"",dto:"",q:"",subsOnly:false};state.page=0;selected.clear();selectMode=false;updateBatchBar();renderLedger(el)}},"\u2716");
   fb.append(clr);
 
-  // Subscription filter toggle
-  const subBtn=h("button",{class:"pg-btn",title:"Subscriptions only",style:`font-size:11px${f.subsOnly?";border-color:rgba(129,178,154,0.4);color:var(--g)":""}`,onClick:()=>{f.subsOnly=!f.subsOnly;state.page=0;loadPage();subBtn.style.borderColor=f.subsOnly?"rgba(129,178,154,0.4)":"";subBtn.style.color=f.subsOnly?"var(--g)":""}},"\uD83D\uDD04");
+  // Subscriptions portal (FEA-130)
+  const subBtn=h("button",{class:"pg-btn",title:"Subscriptions & bills",style:"font-size:11px",onClick:()=>{state.ledgerView="subs";selected.clear();updateBatchBar();renderLedger(el)}},"\uD83D\uDD04");
   fb.append(subBtn);
+  if(f.subsOnly){
+    const chip=h("button",{class:"pg-btn",title:"Show all transactions",style:"font-size:11px;border-color:rgba(129,178,154,0.4);color:var(--g)",onClick:()=>{f.subsOnly=false;state.page=0;chip.remove();loadPage()}},"\uD83D\uDD04 Subscription charges \u2715");
+    fb.append(chip);
+  }
 
   // Select mode toggle
   const selBtn=h("button",{class:"pg-btn",style:"font-size:11px",onClick:()=>{
@@ -957,13 +959,13 @@ async function renderLedger(el){
       document.getElementById("ledgerBody").innerHTML="Loading...";
     }
     const gen=mob.gen;
-    await subFetch;
     let q=`transactions?select=*&order=date.desc,id.desc&limit=${PS}&offset=${state.page*PS}`+ownerQS();
     if(f.cat)q+=`&category_id=eq.${f.cat}`;
     if(f.pt)q+=`&payment_type=eq.${encodeURIComponent(f.pt)}`;
     if(f.tag)q+="&"+tagsFilterQS(f.tag);
     if(f.dfrom)q+=`&date=gte.${f.dfrom}`;
     if(f.dto)q+=`&date=lte.${f.dto}`;
+    if(f.subsOnly)q+="&subscription_id=not.is.null";
     if(f.q){const eq=encodeURIComponent(f.q);let orParts=`description.ilike.*${eq}*,tag.ilike.*${eq}*,payment_type.ilike.*${eq}*,credit.ilike.*${eq}*`;if(/^[\w-]+$/.test(f.q.trim()))orParts+=`,tags.cs.{${f.q.trim().toLowerCase()}}`;const num=parseFloat(f.q);if(!isNaN(num)&&String(num)===f.q.trim())orParts+=`,amount_usd.eq.${num}`;q+=`&or=(${orParts})`}
     const txns=await sb(q);
     const rawCount=txns.length;
@@ -1040,8 +1042,6 @@ async function renderLedger(el){
         }
       });
     }
-    // Subscription filter (client-side)
-    if(f.subsOnly&&subMerchants.size){const before=txns.length;for(let i=txns.length-1;i>=0;i--){if(!subMerchants.has(normalizeMerchant(txns[i].description)))txns.splice(i,1)}}
     const cbTagged=new Set();
     if(txns.length){
       try{
@@ -1178,7 +1178,7 @@ async function renderLedger(el){
       if(showOwner&&t.owner)descTd.append(ownerBadge(t.owner));
       if(!indent&&isLinked)descTd.append(h("span",{style:{fontSize:"10px",marginRight:"4px"},title:`Linked group of ${gSize}`},gSize>2?`\uD83D\uDD17${gSize}`:"\uD83D\uDD17"));
       if(cbTagged.has(t.id))descTd.append(h("span",{style:{fontSize:"10px",marginRight:"4px"},title:"In cashback ledger"},"\uD83C\uDFC6"));
-      if(subMerchants.size&&subMerchants.has(normalizeMerchant(t.description)))descTd.append(h("span",{style:{fontSize:"10px",marginRight:"4px",color:"rgba(129,178,154,0.6)",cursor:"pointer"},title:"View subscription history",onClick:e=>{e.stopPropagation();showSubHistory(normalizeMerchant(t.description),t.description)}},"\uD83D\uDD04"));
+      if(t.subscription_id)descTd.append(h("span",{style:{fontSize:"10px",marginRight:"4px",color:"rgba(129,178,154,0.6)",cursor:"pointer"},title:"Subscription",onClick:e=>{e.stopPropagation();openSubscriptionDetail(t.subscription_id,loadPage)}},"\uD83D\uDD04"));
       hilite(t.description,descTd);
       tr.append(descTd);
       const catTd=h("td");const catBadge=h("span",{class:"badge",style:{background:(CC[t.category_id]||"#666")+(indent?"15":"22"),color:(CC[t.category_id]||"#888")+(indent?"aa":"")}});hilite(t.category_id,catBadge);catTd.append(catBadge);tr.append(catTd);

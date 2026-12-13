@@ -78,7 +78,7 @@ async function fetchSampleDescriptions(){
 }
 
 async function fetchSubscriptions(){
-  try{return await scopedRPC("detect_subscriptions")}
+  try{return (await fetchSubscriptionList()).filter(s=>s.status==="active"||s.status==="cancelled").map(s=>({merchant:normalizeMerchant(s.sample_description||s.name),sample_description:s.sample_description,typical_amount:s.renewal_amount,category_id:s.category_id,payment_type:s.payment_type,last_date:s.last_charge,cadence:s.cadence}))}
   catch(e){console.warn("Subscription detection failed:",e);return[]}
 }
 

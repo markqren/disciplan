@@ -383,9 +383,10 @@ function applyAIResults(candidates,aiResults,detectedSubs){
     // trailing "(Month YYYY)"/"- Month YYYY" to match the service month.
     if(c.description)c.description=fixMonthSuffix(c.description,c.service_start);
   }
-  // Auto-apply month accrual for detected subscriptions
-  if(detectedSubs&&detectedSubs.length){
-    const subMerchants=new Set(detectedSubs.map(s=>s.merchant));
+  // Auto-apply month accrual for monthly subscriptions (a yearly plan must not be squeezed into one month)
+  const monthlySubs=(detectedSubs||[]).filter(s=>s.cadence==="monthly");
+  if(monthlySubs.length){
+    const subMerchants=new Set(monthlySubs.map(s=>s.merchant));
     for(const c of candidates){
       if(c._status==="skipped"||c._isCCPayment||c._isRent||c._isTransfer)continue;
       if(subMerchants.has(normalizeMerchant(c._rawDescription||c.description))){

@@ -106,7 +106,7 @@ function respList(spec){
       card.append(line1);
       const line2=h("div",{class:"resp-card-line2"});
       columns.filter(c=>c!==pri&&c!==amt&&c.mobile!==false).forEach(c=>{
-        if(c.render){const el=c.render(row);if(el)line2.append(el)}
+        if(c.render){const el=c.render(row);if(el)line2.append(typeof el==="string"?h("span",{},el):el)}
         else if(row[c.key]!=null&&row[c.key]!=="")line2.append(h("span",{},String(row[c.key])));
       });
       if(line2.childNodes.length)card.append(line2);
