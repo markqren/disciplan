@@ -77,6 +77,10 @@ const invalid = bankFeedReply({ status: "invalid", errors: ["accounts[0].transac
 assert.match(invalid, /date must be YYYY-MM-DD/);
 assert.match(invalid, /Valid payment_type values: Wells Fargo Checking/);
 
+const corr = bankFeedReply({ status: "staged", accounts: [{ payment_type: "Chase United Club", new: 0, unchanged: 4,
+  removed: 1, corrections: 2, removed_not_found: 1, waiting_import: 0, balance: { status: "ok", gap: 0 } }] });
+assert.match(corr, /Chase United Club: 0 new transactions, 4 sent before, 1 removed before review, 2 corrections to transactions already in the ledger \(approve in Disciplan\), 1 removed ID not found;/);
+
 const mail = bankFeedReplyEmail({ Subject: "Disciplan bank feed", Headers: [{ Name: "Message-ID", Value: "<abc@mail.gmail.com>" }] },
   "shilpa@gmail.com", "bot@disciplan.dev", "hi");
 assert.equal(mail.Subject, "Re: Disciplan bank feed");

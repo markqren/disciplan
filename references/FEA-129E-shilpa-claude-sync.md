@@ -44,7 +44,7 @@ If there is no reply yet, fetch the last 21 days. If an account is missing from 
 
 ### 2. Fetch from Plaid
 
-For each bank and credit card account from setup, get the current balances and the **posted** transactions on or after that account's start date. Leave out pending transactions; they will be picked up once they post. Sending a transaction twice is harmless, so overlap is fine. Never invent, edit or merge transactions.
+For each bank and credit card account from setup, get the current balances and the **posted** transactions on or after that account's start date. Leave out pending transactions; they will be picked up once they post. Sending a transaction twice is harmless, so overlap is fine. Send every posted transaction, however small (a few cents of interest or a $0.50 fee counts too); there is no minimum amount. Never invent, edit or merge transactions.
 
 Include every bank and credit card account, even ones with no new transactions, because Disciplan checks each balance against my ledger.
 
@@ -93,6 +93,14 @@ Optional, per transaction: a `hints` object, when you know something Disciplan c
 - A purchase during a trip listed in `tags`: `"hints": {"source": "trips", "confidence": "medium", "tag": "asia2027", "note": "Dinner in Tokyo during asia2027"}`
 - A cost I shared with Mark: `"hints": {"split_suggestion": {"person": "Mark", "share": 0.5, "why": "Shared dinner"}}`
 
+When you resend a transaction, include its `hints` again if they still apply. Leaving `hints` out keeps the earlier ones; `"hints": {}` clears them.
+
+**Corrections.** Disciplan always uses the latest email:
+- If Plaid now shows a transaction you sent before with a different amount, date or name, send it again with the same `transaction_id` and the new values.
+- If Plaid lists a transaction you sent as removed, or you sent one by mistake, put its id in that account's `removed` list, next to `transactions`: `"removed": ["<Plaid transaction_id>"]`.
+- Leaving a transaction out of a later email does not remove it; only `removed` does.
+Transactions I haven't reviewed yet are updated or dropped right away. Ones already in my ledger wait for me to approve the change in Disciplan.
+
 ### 4. Send it
 
 Email it from my Gmail:
@@ -107,6 +115,7 @@ If you can only create drafts, create the draft and tell me to open Gmail and pr
 Disciplan replies within a minute or two, in the same thread. Check for it. Then tell me in a few lines:
 - how many new transactions per account are waiting for review;
 - any balance that is off;
+- any corrections waiting for me to approve in Disciplan;
 - anything listed under "Not synced" or "Not linked", and what to change next time (usually the `payment_type` name).
 
 If the reply says the token is missing or wrong, stop and tell me. If no reply arrives within 5 minutes, tell me so I can let Mark know.

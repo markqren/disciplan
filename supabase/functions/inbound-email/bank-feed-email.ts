@@ -110,6 +110,9 @@ export function bankFeedReply(result: any): string {
     if (a.possible_duplicates) parts.push(`${plural(a.possible_duplicates, "possible duplicate")} to check`);
     if (a.updated) parts.push(`${a.updated} updated`);
     if (a.unchanged) parts.push(`${a.unchanged} sent before`);
+    if (a.removed) parts.push(`${a.removed} removed before review`);
+    if (a.corrections) parts.push(`${plural(a.corrections, "correction")} to transactions already in the ledger (approve in Disciplan)`);
+    if (a.removed_not_found) parts.push(`${plural(a.removed_not_found, "removed ID")} not found`);
     lines.push(`${a.payment_type}${maskOf(a)}: ${parts.join(", ")}; ${a.waiting_import || 0} waiting for review; ${balanceLine(a.balance)}.`);
   }
 

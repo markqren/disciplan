@@ -192,20 +192,22 @@ function bankFeedBalanceLine(bf,candidates){
 
 async function bankFeedAccounts(){
   const qs=writeOwnerQS();
-  const[maps,waiting]=await Promise.all([
+  const[maps,waiting,corr]=await Promise.all([
     sb(`bank_account_map?is_active=eq.true&select=id,payment_type,profile,name,mask,balance_kind,owner${qs}`),
-    sb(`bank_feed_txns?status=eq.waiting&select=account_map_id,amount${qs}`)
+    sb(`bank_feed_txns?status=eq.waiting&select=account_map_id,amount${qs}`),
+    sb(`bank_feed_corrections?status=eq.open&select=account_map_id${qs}`).catch(()=>[])
   ]);
-  const n={},impact={};
+  const n={},impact={},nc={};
   (waiting||[]).forEach(w=>{n[w.account_map_id]=(n[w.account_map_id]||0)+1;impact[w.account_map_id]=(impact[w.account_map_id]||0)-Number(w.amount)});
-  return(maps||[]).map(m=>({...m,waiting:n[m.id]||0,waitingImpact:Math.round((impact[m.id]||0)*100)/100}))
+  (corr||[]).forEach(c=>{nc[c.account_map_id]=(nc[c.account_map_id]||0)+1});
+  return(maps||[]).map(m=>({...m,waiting:n[m.id]||0,corrections:nc[m.id]||0,waitingImpact:Math.round((impact[m.id]||0)*100)/100}))
     .sort((a,b)=>b.waiting-a.waiting||a.payment_type.localeCompare(b.payment_type));
 }
 
 async function refreshBankFeedBadge(){
   try{
     const accts=await bankFeedAccounts();
-    const n=accts.reduce((s,a)=>s+a.waiting,0);
+    const n=accts.reduce((s,a)=>s+a.waiting+a.corrections,0);
     if(n!==(state.bankFeedWaiting||0)){state.bankFeedWaiting=n;renderTabs()}
     return accts;
   }catch(e){return[]}
@@ -437,7 +439,8 @@ function bankFeedSource(ui){
   const acctSel=h("select",{class:"inp hidden"});
   const btn=h("button",{type:"button",class:"btn",style:{background:"rgba(242,204,143,0.12)",color:"#F2CC8F"}},"Bank feed");
   const ctl=h("div",{style:{display:"flex",flexDirection:"column",gap:"8px"}});
-  ctl.append(acctSel,btn);
+  const corrLine=h("div",{class:"hidden",style:{fontSize:"11px"}});
+  ctl.append(acctSel,btn,corrLine);
   const wrap=formGrid(1,uiField("Bank feed",ctl,{hint:"rows Claude synced from Plaid"}));
   wrap.classList.add("hidden");
   let accts=[];
@@ -458,17 +461,26 @@ function bankFeedSource(ui){
     btn.style.opacity=btn.disabled?"0.5":"1";
     btn.textContent=!ok?`Bank feed \u00b7 ${a.profile} not supported yet`:`Bank feed \u00b7 ${a.waiting} new`;
   }
+  function showCorr(){
+    const n=accts.reduce((s,a)=>s+(a.corrections||0),0);
+    corrLine.innerHTML="";
+    corrLine.classList.toggle("hidden",!n);
+    if(!n)return;
+    corrLine.append(h("span",{style:{cursor:"pointer",color:"var(--y)"},onClick:()=>openBankFeedCorrections(()=>
+      refreshBankFeedBadge().then(list=>{fill(list);sync();showCorr()}))},
+      `${n} correction${n===1?"":"s"} from the bank to review \u203A`));
+  }
   acctSel.addEventListener("change",sync);
   refreshBankFeedBadge().then(list=>{
     fill(list);
     if(!accts.length)return;
     wrap.classList.remove("hidden");
-    sync();
+    sync();showCorr();
     bankFeedStatuses(accts).then(sts=>{if(sts.length)ctl.append(bankFeedStatusLine(sts))}).catch(()=>{});
   });
   btn.addEventListener("click",()=>start(accts.find(x=>String(x.id)===acctSel.value)||accts[0]));
   _bankFeedSrc={
-    refresh:list=>{if(list&&list.length){fill(list);sync()}},
+    refresh:list=>{if(list&&list.length){fill(list);sync();showCorr()}},
     start:a=>{
       acctSel.value=String(a.id);sync();
       wrap.scrollIntoView({behavior:"smooth",block:"start"});
@@ -521,6 +533,90 @@ async function bankFeedPromptNext(candidates){
   const sheet=openSheet({title:`${bf.acct.payment_type} is done`,body,
     primary:{label:`Review ${next.payment_type}`,onClick:()=>{sheet.close();_bankFeedSrc.start(next)}},
     secondary:[{label:"Not now",onClick:()=>sheet.close()}]});
+}
+
+// ---- Corrections from later emails ----
+// A later sync changed or retracted a transaction that is already in the ledger.
+// Nothing changes until the owner applies (or deletes) here.
+
+async function bankFeedCorrections(){
+  return await sb(`bank_feed_corrections?status=eq.open&order=created_at.asc,id.asc&select=id,kind,payment_type,old,new,txn_id,created_at,ledger:transactions(id,date,description,amount_usd,transaction_group_id)${writeOwnerQS()}`)||[];
+}
+
+function bankFeedCorrectionCard(c,onResolved){
+  const card=h("div",{style:{border:"1px solid rgba(255,255,255,0.08)",borderRadius:"8px",padding:"10px 12px",marginBottom:"10px",fontSize:"12px",lineHeight:"1.6"}});
+  const o=c.old||{},n=c.new||{},t=c.ledger;
+  const bankDate=o.authorized_date||o.date;
+  card.append(h("div",{style:{display:"flex",justifyContent:"space-between",gap:"8px",color:"rgba(255,255,255,0.85)",fontWeight:"600"}},
+    h("span",{style:{minWidth:"0",overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap"}},o.name||o.merchant_name||"Bank transaction"),
+    h("span",{class:"m",style:{flexShrink:"0"}},fmtF(Number(o.amount)))));
+  card.append(h("div",{style:{color:"rgba(255,255,255,0.4)",fontSize:"11px"}},`${c.payment_type||""} \u00b7 ${fmtD(bankDate)}`));
+  const what=h("div",{style:{marginTop:"6px",color:"rgba(255,255,255,0.7)"}});
+  let blocked="";
+  if(c.kind==="removed"){
+    what.append(h("div",{style:{color:"var(--y)"}},"The bank no longer lists this transaction."));
+  }else{
+    what.append(h("div",{style:{color:"var(--y)"}},"The bank changed this transaction:"));
+    const diff=(lbl,a,b,fmt)=>{if(String(a??"")!==String(b??""))what.append(h("div",{class:"m"},`${lbl}: ${a==null?"\u2014":fmt(a)} \u2192 ${b==null?"\u2014":fmt(b)}`))};
+    diff("Amount",o.amount,n.amount,v=>fmtF(Number(v)));
+    diff("Posted",o.date,n.date,fmtD);
+    diff("Authorized",o.authorized_date,n.authorized_date,fmtD);
+    if((o.name||"")!==(n.name||""))what.append(h("div",{style:{color:"rgba(255,255,255,0.45)"}},`Name: ${n.name||"\u2014"}`));
+    if(t&&Math.abs(Math.abs(Number(t.amount_usd))-Math.abs(Number(o.amount)))>=0.005)
+      blocked=`The ledger row is ${fmtF(Number(t.amount_usd))}, not the bank's old ${fmtF(Number(o.amount))}. Edit it by hand, then ignore this.`;
+  }
+  card.append(what);
+  const led=h("div",{style:{marginTop:"6px",fontSize:"11px",color:"rgba(255,255,255,0.5)"}});
+  if(t){
+    led.append(`In the ledger: ${t.description||""} \u00b7 ${fmtD(t.date)} \u00b7 ${fmtF(Number(t.amount_usd))}`);
+    if(c.kind==="removed"&&t.transaction_group_id)led.append(h("div",{style:{color:"rgba(255,255,255,0.4)"}},"Linked with other rows. Only this row is deleted."));
+  }else led.append("Not linked to a ledger row. Applying only updates the bank record.");
+  card.append(led);
+  if(blocked)card.append(h("div",{style:{marginTop:"6px",fontSize:"11px",color:"var(--r)"}},blocked));
+  const msg=h("div",{style:{fontSize:"11px",color:"var(--r)",marginTop:"4px"}});
+  const row=h("div",{style:{display:"flex",gap:"8px",marginTop:"8px",flexWrap:"wrap"}});
+  async function act(action,b){
+    row.querySelectorAll("button").forEach(x=>x.disabled=true);
+    msg.textContent="";
+    try{
+      const r=await subRPC("bank_feed_correction_resolve",{p_id:c.id,p_action:action});
+      if(r&&r.ok===false&&r.status==="open"){msg.textContent=r.message||"Could not apply.";row.querySelectorAll("button").forEach(x=>x.disabled=false);return}
+      card.style.opacity="0.45";
+      row.replaceWith(h("div",{style:{fontSize:"11px",color:"var(--g)",marginTop:"8px"}},
+        action==="ignore"?(c.kind==="removed"?"Kept in the ledger":"Ignored"):action==="delete"?"Deleted from the ledger":
+          `Applied${r&&r.ledger_amount!=null?": "+fmtF(Number(r.ledger_amount))+(r.ledger_date?" on "+fmtD(r.ledger_date):""):""}`));
+      onResolved(action);
+    }catch(e){msg.textContent=e.message;row.querySelectorAll("button").forEach(x=>x.disabled=false)}
+  }
+  const btn=(label,style,fn)=>h("button",{type:"button",class:"pg-btn",style:{padding:"6px 12px",...style},onClick:fn},label);
+  if(c.kind==="removed"){
+    const del=btn("Delete from ledger",{color:"var(--r)",borderColor:"rgba(224,122,95,0.35)"},()=>{
+      if(t&&del.dataset.confirm!=="1"){del.dataset.confirm="1";del.textContent="Tap again to delete";setTimeout(()=>{del.dataset.confirm="0";del.textContent="Delete from ledger"},3000);return}
+      act("delete");
+    });
+    row.append(del,btn("Keep",{},()=>act("ignore")));
+  }else{
+    const ap=btn("Apply to ledger",{color:"var(--g)",borderColor:"rgba(129,178,154,0.35)"},()=>act("apply"));
+    if(blocked)ap.disabled=true;
+    row.append(ap,btn("Ignore",{},()=>act("ignore")));
+  }
+  card.append(row,msg);
+  return card;
+}
+
+async function openBankFeedCorrections(onDone){
+  const body=h("div",{},h("div",{style:{fontSize:"12px",color:"rgba(255,255,255,0.4)"}},"Loading\u2026"));
+  let changed=false;
+  const sheet=openSheet({title:"Bank corrections",body,maxWidth:"560px"});
+  const obs=new MutationObserver(()=>{if(!sheet.bg.isConnected){obs.disconnect();if(changed&&onDone)onDone()}});
+  obs.observe(document.body,{childList:true});
+  let list;
+  try{list=await bankFeedCorrections()}catch(e){body.innerHTML="";body.append(h("div",{style:{color:"var(--r)",fontSize:"12px"}},"Could not load corrections: "+e.message));return}
+  body.innerHTML="";
+  body.append(h("div",{style:{fontSize:"12px",color:"rgba(255,255,255,0.5)",marginBottom:"12px",lineHeight:"1.5"}},
+    "A later bank sync changed or removed these after they were already in the ledger. The ledger stays as is until you choose."));
+  if(!list.length)body.append(h("div",{style:{fontSize:"12px",color:"rgba(255,255,255,0.4)"}},"Nothing to review."));
+  list.forEach(c=>body.append(bankFeedCorrectionCard(c,()=>{changed=true;if(typeof dcInvalidateTxns==="function")dcInvalidateTxns()})));
 }
 
 // Entry tab label suffix for waiting bank feed rows.
