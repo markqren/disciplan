@@ -11,6 +11,13 @@
 
 ### v3.5 — Dec 13, 2026
 
+#### v3.5.1
+<sub>Split many imported charges at once, and see which ones are subscriptions before saving</sub>
+
+##### Features
+- **Batch Splitwise splits in import review (FEA-131)** — Tick rows in statement or bank-feed review (or tap Select on a phone) and split them in one sheet: pick the person and a Splitwise friend, or a group split equally among the members you check; choose Equal, 50%, 33%, 25%, 100%, a custom % or a fixed $ per charge; edit any row's share; optionally create the expenses on Splitwise. Each row gets the same split the single-row Reimburse makes, so saving, the Confirm Splitwise step and the results summary are unchanged. Shilpa's mirrored share is her own portion of a group split. A floating bar also clears splits, approves, and turns subscriptions on or off for the selection. (~30,000 tokens)
+- **Subscription toggle at import** — Statement, bank-feed and email review show which subscription each charge will link to (e.g. "🔄 Netflix"), using the same rule as automatic linking, with a toggle in the table, on phone cards, in the edit form and in the one-by-one review. Email rows also pick it up from "subscription" or "monthly" in your forwarding note. Turning it on for a new merchant creates a subscription on save; turning it off is now respected (before, a matching charge linked anyway). The Entry tab's unticked box still lets matching charges link themselves. (~12,000 tokens)
+
 #### v3.5.0
 <sub>Subscriptions and fixed bills, tracked and reviewed in the Ledger</sub>
 
