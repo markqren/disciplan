@@ -9,6 +9,16 @@
 
 ## 🚀 Releases
 
+### v3.5 — Dec 13, 2026
+
+#### v3.5.0
+<sub>Subscriptions and fixed bills, tracked and reviewed in the Ledger</sub>
+
+##### Features
+- **Subscriptions portal (FEA-130)** — The Ledger's 🔄 button opens a portal showing what subscriptions and fixed bills (phone, internet, insurance, gym) cost per month and per year, spread over each charge's service period like the Income Statement, with a 12-month chart split into subscriptions vs bills. Lists renewals due in the next 30 days with the renewal amount and any price change, active and cancelled subscriptions, and a filter for subscription charges in the Ledger. Each subscription opens to its charges and lets you rename it, change type, cadence or status, add notes, add or remove charges, or merge it into another. Works in Mark, Shilpa and Combined views; each person edits only their own. (~60,000 tokens)
+- **Retroactive labeling with review** — Each person's history was scanned: 18 active ($673.85 a month), 45 cancelled, and 34 unsure ones waiting under Needs review (Track it or Not recurring). Re-running the scan is safe and never brings back rejected items. (~15,000 tokens)
+- **New charges link themselves** — A new charge from a tracked merchant at a similar price links to its subscription, and a cancelled one that charges again becomes active. Ticking Subscription on a transaction links it or creates a subscription, and unticking removes it. The Income Statement card now lists active subscriptions and bills with a link to the portal, and the Plaid import's automatic monthly service period applies only to monthly subscriptions. (~8,000 tokens)
+
 ### v3.4 — Dec 9, 2026
 
 #### v3.4.2
