@@ -11,6 +11,15 @@
 
 ### v3.5 — Dec 13, 2026
 
+#### v3.5.2
+<sub>Later bank-feed emails can correct earlier ones</sub>
+
+##### Features
+- **Bank feed corrections (FEA-132)** — Shilpa's bank-feed emails are read together in the order they arrive, and the newest copy of a transaction wins. A transaction still waiting for review just takes the newer details. If the bank changes the date or amount of one that's already in the ledger, or a later email lists it as removed, Bank feed shows "N corrections from the bank to review": tap Apply to update the date, amount, service period and daily cost, Delete to remove it from the ledger, or Ignore/Keep to leave it. The ledger never changes on its own. Apply is offered only when the ledger amount still matches what the bank first sent; otherwise you edit it by hand. Reverting a change closes its correction, and an ignored correction stays closed if the bank sends it again. The reply email now counts corrections and removals. (~45,000 tokens)
+
+##### Fixes
+- **Resending a transaction keeps its hints** — A resend without `hints` used to clear the category and split hints from the first email; now it keeps them (sending `{}` clears them on purpose). Shilpa's setup message also now says to send every posted transaction, however small, and explains how to correct or remove one. (~5,000 tokens)
+
 #### v3.5.1
 <sub>Split many imported charges at once, and see which ones are subscriptions before saving</sub>
 
