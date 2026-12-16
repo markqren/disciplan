@@ -27,7 +27,21 @@
       <label class="lbl">Password</label>
       <input class="inp" id="loginPass" type="password" autocomplete="current-password" required>
       <div class="login-err" id="loginErr"></div>
+      <div class="login-msg" id="loginMsg"></div>
       <button class="btn" type="submit" style="background:var(--g);color:#0a0a14;margin-top:4px">Sign In</button>
+      <button class="login-link" type="button" id="forgotBtn">Forgot password?</button>
+      <div class="login-or">or</div>
+      <button class="btn login-google" type="button" id="googleBtn"><svg width="18" height="18" viewBox="0 0 48 48" aria-hidden="true"><path fill="#EA4335" d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z"/><path fill="#4285F4" d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z"/><path fill="#FBBC05" d="M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z"/><path fill="#34A853" d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z"/></svg>Continue with Google</button>
+    </form>
+    <form id="resetForm" class="hidden" autocomplete="on">
+      <p class="sub" style="margin:0 0 16px">Choose a new password for <b id="resetEmail"></b></p>
+      <input id="resetUser" type="email" autocomplete="username" hidden>
+      <label class="lbl">New password</label>
+      <input class="inp" id="resetPass" type="password" autocomplete="new-password" required>
+      <label class="lbl">Confirm password</label>
+      <input class="inp" id="resetPass2" type="password" autocomplete="new-password" required>
+      <div class="login-err" id="resetErr"></div>
+      <button class="btn" type="submit" style="background:var(--g);color:#0a0a14;margin-top:4px">Save password</button>
     </form>
   </div>
 </div>
@@ -178,7 +192,41 @@ function renderSettings(el){
     list.append(row);
   });
   card.append(list);
-  el.append(card);
+  el.append(card,renderAccountCard());
+}
+
+// Sign-in methods for the logged-in user, plus Change password (also how a
+// Google-only user adds a password).
+function renderAccountCard(){
+  const user=currentSession?.user||{};
+  const providers=(user.identities||[]).map(i=>i.provider==="email"?"password":i.provider==="google"?"Google":i.provider);
+  const card=h("div",{class:"cd",style:{marginTop:"16px"}});
+  card.innerHTML=`<h3 style="margin-top:0">Account</h3><p class="sub" style="margin-top:0">${user.email||""}${providers.length?" \u00b7 signs in with "+providers.join(" or "):""}</p>`;
+  const btn=h("button",{type:"button",class:"btn",style:{width:"auto",padding:"10px 16px",marginTop:"8px",background:"rgba(255,255,255,0.06)",color:"rgba(255,255,255,0.8)"},onClick:()=>openChangePassword(()=>{btn.textContent="Password updated";flashSaved(btn)})},"Change password");
+  card.append(btn);
+  return card;
+}
+
+function openChangePassword(onDone){
+  const pw=h("input",{class:"inp",type:"password",autocomplete:"new-password"});
+  const pw2=h("input",{class:"inp",type:"password",autocomplete:"new-password"});
+  const user=h("input",{type:"email",autocomplete:"username",hidden:true,value:currentSession?.user?.email||""});
+  const err=h("div",{class:"login-err"});
+  const body=h("div",{},user,formGrid(1,uiField("New password",pw),uiField("Confirm password",pw2)),err);
+  let saving=false;
+  const sheet=openSheet({title:"Change password",body,maxWidth:"420px",primary:{label:"Save password",onClick:async()=>{
+    if(saving)return;
+    const problem=passwordProblem(pw.value,pw2.value);
+    err.textContent=problem;err.style.display=problem?"block":"none";
+    if(problem)return;
+    saving=true;
+    const{error}=await supabaseClient.auth.updateUser({password:pw.value});
+    saving=false;
+    if(error){err.textContent=error.message;err.style.display="block";return}
+    sheet.close();
+    if(onDone)onDone();
+  }}});
+  pw.focus();
 }
 
 // Mark | Shilpa | Combined household view switcher. Only shown when the
@@ -345,9 +393,12 @@ async function init(){
 // AUTH
 // ●●●●●●●●●●●●●●●●●●●●●●●●●●●●●●●●●●●●●●●●●●●●●●●●●●●●●●●●●●●●●●●●●●●●●●●●●●●●●●●
 
-function showLogin() {
+// mode 'reset' swaps the sign-in form for the set-new-password form.
+function showLogin(mode) {
   hideMonthlyChecklist();
   document.getElementById('loginScreen').classList.remove('hidden');
+  document.getElementById('loginForm').classList.toggle('hidden', mode === 'reset');
+  document.getElementById('resetForm').classList.toggle('hidden', mode !== 'reset');
   document.querySelector('.hdr').classList.add('hidden');
   document.getElementById('content').classList.add('hidden');
   document.querySelector('.foot').classList.add('hidden');
@@ -360,11 +411,40 @@ function showApp() {
   document.querySelector('.foot').classList.remove('hidden');
 }
 
+// Show (or with no text, hide) one of the login card's message lines.
+function loginNotice(id, text) {
+  const el = document.getElementById(id);
+  el.textContent = text || '';
+  el.style.display = text ? 'block' : 'none';
+}
+
+// Shared by the reset-link form and Settings > Change password.
+function passwordProblem(pw, confirm) {
+  if (pw.length < 8) return 'Use at least 8 characters';
+  if (pw !== confirm) return 'Passwords do not match';
+  return '';
+}
+
+async function enterApp(session) {
+  currentSession = session;
+  await loadProfile();
+  showApp();
+  init();
+}
+
+function showResetForm(session) {
+  const email = session?.user?.email || '';
+  showLogin('reset');
+  document.getElementById('resetEmail').textContent = email;
+  document.getElementById('resetUser').value = email;
+  document.getElementById('resetPass').focus();
+}
+
 document.getElementById('loginForm').addEventListener('submit', async (e) => {
   e.preventDefault();
-  const errEl = document.getElementById('loginErr');
-  errEl.style.display = 'none';
-  const btn = e.target.querySelector('button');
+  loginNotice('loginErr');
+  loginNotice('loginMsg');
+  const btn = e.target.querySelector('button[type=submit]');
   btn.disabled = true;
   btn.textContent = 'Signing in...';
   try {
@@ -373,35 +453,81 @@ document.getElementById('loginForm').addEventListener('submit', async (e) => {
       password: document.getElementById('loginPass').value
     });
     if (error) throw error;
-    currentSession = data.session;
-    await loadProfile();
-    showApp();
-    init();
+    await enterApp(data.session);
   } catch (err) {
-    errEl.textContent = err.message || 'Invalid login credentials';
-    errEl.style.display = 'block';
+    loginNotice('loginErr', err.message || 'Invalid login credentials');
   } finally {
     btn.disabled = false;
     btn.textContent = 'Sign In';
   }
 });
 
+document.getElementById('forgotBtn').addEventListener('click', async (e) => {
+  loginNotice('loginErr');
+  loginNotice('loginMsg');
+  const emailEl = document.getElementById('loginEmail');
+  const email = emailEl.value.trim();
+  if (!email) {
+    loginNotice('loginErr', 'Enter your email above, then tap Forgot password');
+    emailEl.focus();
+    return;
+  }
+  e.target.disabled = true;
+  const { error } = await supabaseClient.auth.resetPasswordForEmail(email, { redirectTo: location.origin });
+  e.target.disabled = false;
+  if (error) loginNotice('loginErr', error.message);
+  else loginNotice('loginMsg', 'If ' + email + ' has an account, a reset link is on its way. Check your inbox.');
+});
+
+document.getElementById('googleBtn').addEventListener('click', async () => {
+  loginNotice('loginErr');
+  const { error } = await supabaseClient.auth.signInWithOAuth({ provider: 'google', options: { redirectTo: location.origin } });
+  if (error) loginNotice('loginErr', error.message);
+});
+
+document.getElementById('resetForm').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const pw = document.getElementById('resetPass').value;
+  const problem = passwordProblem(pw, document.getElementById('resetPass2').value);
+  loginNotice('resetErr', problem);
+  if (problem) return;
+  const btn = e.target.querySelector('button[type=submit]');
+  btn.disabled = true;
+  btn.textContent = 'Saving...';
+  try {
+    const { error } = await supabaseClient.auth.updateUser({ password: pw });
+    if (error) throw error;
+    const { data: { session } } = await supabaseClient.auth.getSession();
+    await enterApp(session);
+  } catch (err) {
+    loginNotice('resetErr', err.message || 'Could not save the new password');
+  } finally {
+    btn.disabled = false;
+    btn.textContent = 'Save password';
+  }
+});
+
 async function checkAuthAndInit() {
   const { data: { session } } = await supabaseClient.auth.getSession();
   currentSession = session;
+  // Drop the redirect's token/error params so the hash router sees a clean URL.
+  if (AUTH_REDIRECT.type || AUTH_REDIRECT.error) history.replaceState(null, null, location.pathname);
 
-  if (session) {
-    await loadProfile();
-    showApp();
-    init();
+  if (session && AUTH_REDIRECT.type === 'recovery') {
+    showResetForm(session);
+  } else if (session) {
+    await enterApp(session);
   } else {
     showLogin();
+    if (AUTH_REDIRECT.error) loginNotice('loginErr', AUTH_REDIRECT.error);
   }
 
   supabaseClient.auth.onAuthStateChange((event, session) => {
     currentSession = session;
     if (event === 'SIGNED_OUT') {
       showLogin();
+    } else if (event === 'PASSWORD_RECOVERY') {
+      showResetForm(session);
     }
   });
 }
@@ -420,7 +546,9 @@ if('serviceWorker' in navigator){
   });
 }
 
-checkAuthAndInit();
+// .foot is below this script; with no stored session getSession() resolves before it parses.
+if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', checkAuthAndInit);
+else checkAuthAndInit();
 </script>
 
 <div class="foot">the disciplan · accrual-based personal finance · connected to supabase · <a href="#ai" style="color:rgba(255,255,255,0.25);text-decoration:none" onmouseover="this.style.color='rgba(255,255,255,0.5)'" onmouseout="this.style.color='rgba(255,255,255,0.25)'" onclick="state.tab='ai';history.replaceState(null,null,'#ai');renderTabs();renderContent();return false">ai portal</a> · <a href="#settings" style="color:rgba(255,255,255,0.25);text-decoration:none" onmouseover="this.style.color='rgba(255,255,255,0.5)'" onmouseout="this.style.color='rgba(255,255,255,0.25)'" onclick="state.tab='settings';history.replaceState(null,null,'#settings');renderTabs();renderContent();return false">settings</a></div>

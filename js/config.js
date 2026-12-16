@@ -5,6 +5,13 @@ const SB_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJ
 // is applied; flip to "disciplan" in the same deploy that runs the schema migration.
 // See tasks/disciplan-schema-rollout.md.
 const DB_SCHEMA = "disciplan";
+// Google sign-in and password-reset links land here with their result in the URL.
+// supabase-js consumes it (and fires PASSWORD_RECOVERY) during client init, before
+// index.html can subscribe, so read it before the client exists.
+const AUTH_REDIRECT = (() => {
+  const p = new URLSearchParams(location.hash.slice(1) + "&" + location.search.slice(1));
+  return { type: p.get("type"), error: p.get("error_description") };
+})();
 const supabaseClient = window.supabase.createClient(SB_URL, SB_KEY, { db: { schema: DB_SCHEMA } });
 let currentSession = null;
 
