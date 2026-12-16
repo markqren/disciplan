@@ -16,7 +16,7 @@
 
 ##### Features
 - **Google sign-in (FEA-133)** — The login screen has a "Continue with Google" button. It signs you into your existing Disciplan account when your Google email matches it (true for Mark and Shilpa), so your books, household and settings carry over. New accounts still can't sign up, and the Google app is limited to Mark and Shilpa as test users. (~25,000 tokens)
-- **Forgot and change password** — "Forgot password?" emails a reset link that opens a set-new-password screen; an expired link says so on the login screen. Settings has a new Account card showing how you sign in, with Change password (also how a Google-only user adds a password). Reset emails reach anyone once Postmark email sending is set up. (~10,000 tokens)
+- **Forgot and change password** — "Forgot password?" emails a reset link that opens a set-new-password screen; an expired link says so on the login screen. Settings has a new Account card showing how you sign in, with Change password (also how a Google-only user adds a password). Reset emails go out through Postmark from mark@disciplan.dev. (~10,000 tokens)
 
 ##### Fixes
 - **Login screen footer** — With nobody signed in, startup crashed before the page finished loading, leaving the footer visible on the login screen and hiding messages like an expired reset link. Startup now waits for the page. The auth site URL also pointed at `localhost:3000`, so any auth email link would have gone nowhere; it now points at disciplan.netlify.app. (~5,000 tokens)

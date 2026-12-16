@@ -2,13 +2,14 @@
   ✅ SOURCE OF TRUTH — edit this file directly.
   After editing: run `bash scripts/build-roadmap.sh` to regenerate ROADMAP.md.
   ROADMAP.md is a generated artifact — never edit it directly.
-  Usage: grep FEA-NNN roadmap/COMPLETED.md   (142 items total)
+  Usage: grep FEA-NNN roadmap/COMPLETED.md   (143 items total)
 -->
 
 # Completed Items
 
 | ID | Item | Type | Completed |
 |----|------|------|-----------|
+| FEA-133 | **Google sign-in + forgot/change password** — "Continue with Google" (`signInWithOAuth`) attaches to the existing user by matching email (signups stay disabled; Google app in Testing with Mark + Shilpa as test users). "Forgot password?" (`resetPasswordForEmail`) emails a link that opens a set-new-password form (`AUTH_REDIRECT` in `js/config.js` reads the redirect hash before supabase-js consumes it); Settings Account card has Change password. Auth email goes through Postmark SMTP (server `disciplan`, sender mark@disciplan.dev). Auth startup waits for DOMContentLoaded; auth `site_url` fixed from localhost. | Feature → Done | Dec 16 |
 | FEA-132 | **Bank feed corrections from later emails** — Bank-feed emails apply in arrival order (latest wins). Waiting rows take the newer copy; a resend without `hints` keeps them. Changed date/authorized_date/amount on imported/covered rows, and ids in `accounts[].removed`, open `bank_feed_corrections` (one open per feed row) that the owner applies, deletes or ignores in Bank feed via `bank_feed_correction_resolve`; reverting supersedes, ignored stays closed. Apply needs the ledger amount to match the old bank amount and shifts date/service period. Reply email reports corrections and removals; Shilpa's instructions updated. | Feature → Done | Dec 13 |
 | FEA-131 | **Batch Splitwise splits + subscription toggle in import review** — Select rows (table checkboxes, phone Select mode) and stage one split across them: person, Splitwise friend or group (equal among checked members), ratio / custom % / $ each, per-row overrides, optional push; stages the same `_reimburse` spec as the single-row Reimburse. Each import row shows its predicted subscription (`subscription_match_preview`, sharing `subscription_match` with the trigger) with a toggle in the table, cards, edit form and one-by-one review, plus the email parser's `is_subscription` hint. Explicit `is_subscription=false` on insert now opts out of auto-linking; NULL still auto-links. | Feature → Done | Dec 13 |
 | FEA-130 | **Subscriptions & fixed bills portal** — `disciplan.subscriptions` + `transactions.subscription_id`; `subscription_scan` labels history per owner (sure matches linked, unsure ones queued for review), the `transactions_link_subscription` trigger links new charges from known merchants at a similar price and syncs the Subscription checkbox. Ledger 🔄 portal with accrual monthly spend split into subscriptions vs bills, 30-day renewals, price changes, review queue, merge and per-subscription detail. Replaces `detect_subscriptions*`. | Feature → Done | Dec 13 |
