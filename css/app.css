@@ -308,6 +308,10 @@ input.inp[type=date]::-webkit-calendar-picker-indicator{opacity:0.5}
 .imp-card-amt.cr,.flow-amt.cr{color:var(--g)}
 .imp-card-l2{margin-top:3px;font-size:11px;color:rgba(255,255,255,0.42);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .imp-card-why{margin-top:3px;font-size:11px;color:var(--y);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+/* Tag suggestions on phones: a chip row under the field, in the page flow */
+.tag-chips{display:flex;gap:6px;overflow-x:auto;padding:6px 0 2px;-webkit-overflow-scrolling:touch;scrollbar-width:none}
+.tag-chips::-webkit-scrollbar{display:none}
+.tag-chip{flex:0 0 auto;min-height:36px;padding:0 14px;border-radius:18px;border:1px solid rgba(74,111,165,0.4);background:rgba(74,111,165,0.14);color:rgba(255,255,255,0.88);font-size:13px;font-family:var(--sans);cursor:pointer;white-space:nowrap}
 /* Import review: selection, batch split, subscription chip */
 .imp-card.sel{border-color:rgba(74,111,165,0.6);background:rgba(74,111,165,0.1)}
 .imp-pick{color:var(--b);font-size:20px}

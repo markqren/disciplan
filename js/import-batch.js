@@ -122,6 +122,7 @@ function renderImportSelectionBar(container,candidates,rerender){
   bar.append(h("span",{class:"bb-count"},`${sel.length} selected`));
   if(splittable.length&&!candidates._noSplit)bar.append(h("button",{type:"button",class:"bb-btn bb-link",onClick:guard(()=>openBatchSplit(splittable,rerender))},`\uD83D\uDCB8 Split ${splittable.length}`));
   if(sel.some(c=>c._reimburse))bar.append(h("button",{type:"button",class:"bb-btn",onClick:guard(()=>{sel.forEach(c=>delete c._reimburse);rerender()})},"Clear split"));
+  bar.append(h("button",{type:"button",class:"bb-btn bb-copy",onClick:guard(()=>openBatchTag(sel,rerender))},"\uD83C\uDFF7 Tag"));
   if(subable.length){
     const allOn=subable.every(importSubOn);
     bar.append(h("button",{type:"button",class:"bb-btn bb-edit",onClick:guard(()=>{subable.forEach(c=>{c._subChoice=!allOn});rerender()})},allOn?"Not subscriptions":"\uD83D\uDD04 Subscriptions"));
@@ -132,6 +133,43 @@ function renderImportSelectionBar(container,candidates,rerender){
   })},"\u2713 Approve"));
   bar.append(h("button",{type:"button",class:"bb-btn",onClick:guard(()=>{candidates.forEach(c=>{c._sel=false});candidates._selectMode=false;rerender()})},"\u2715"));
   document.body.append(bar);
+}
+
+// ── Batch tag ──────────────────────────────────────────────────────────────
+// Add (default), replace or remove tags on the selected rows. Tags that don't
+// exist yet get the usual New Tag prompt when the import is saved.
+function openBatchTag(rows,onDone){
+  let mode="add";
+  const counts=new Map();
+  rows.forEach(c=>parseTags(c.tag).forEach(t=>{const k=t.toLowerCase();counts.set(k,{name:(counts.get(k)||{}).name||t,n:((counts.get(k)||{}).n||0)+1})}));
+  const inp=attachTagSuggestions(h("input",{class:"inp",type:"text",placeholder:"e.g. japan2027, wedding",autocapitalize:"none"}));
+  const current=h("div",{style:{display:"flex",flexWrap:"wrap",gap:"6px",marginTop:"10px"}});
+  const removed=new Set();
+  function drawCurrent(){
+    current.innerHTML="";
+    if(!counts.size){current.append(h("span",{style:{fontSize:"11px",color:"rgba(255,255,255,0.35)"}},"None of these rows has a tag yet."));return}
+    counts.forEach((v,k)=>{
+      const off=removed.has(k);
+      current.append(h("button",{type:"button",class:"sub-chip"+(off?"":" on"),style:{maxWidth:"none",fontSize:"11px",padding:"4px 9px",textDecoration:off?"line-through":"none"},
+        title:off?"Keep this tag":"Remove this tag from the selected rows",onClick:()=>{off?removed.delete(k):removed.add(k);drawCurrent()}},`${v.name} \u00b7 ${v.n}${off?"":" \u2715"}`));
+    });
+  }
+  drawCurrent();
+  const modeSeg=segmented([["add","Add to existing"],["replace","Replace all"]],mode,v=>{mode=v;currentWrap.style.display=v==="replace"?"none":""});
+  const currentWrap=h("div",{style:{marginTop:"14px"}},h("div",{class:"lbl"},"Tags on these rows \u00b7 tap to remove"),current);
+  const body=h("div",{},formGrid(1,uiField("Tags",inp,{hint:"comma-separated"})),modeSeg,currentWrap);
+  const sheet=openSheet({title:`\uD83C\uDFF7 Tag ${rows.length} row${rows.length===1?"":"s"}`,body,maxWidth:"480px",
+    primary:{label:"Apply",onClick:()=>{
+      const add=parseTags(inp.value);
+      rows.forEach(c=>{
+        const keep=mode==="replace"?[]:parseTags(c.tag).filter(t=>!removed.has(t.toLowerCase()));
+        c.tag=fmtTags(keep.concat(add));
+      });
+      sheet.close();
+      onDone();
+    }},
+    secondary:[{label:"Cancel",onClick:()=>sheet.close()}]});
+  if(!isMobile())setTimeout(()=>inp.focus(),50);
 }
 
 // ── Batch split ────────────────────────────────────────────────────────────

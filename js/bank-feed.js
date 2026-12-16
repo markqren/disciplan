@@ -7,7 +7,7 @@ const BANK_FEED_PROFILES=["chase","chase_checking","amex","bilt","apple","wells_
 const BANK_FEED_PFC_CAT={FOOD_AND_DRINK:"Food & Drink",GENERAL_MERCHANDISE:"Shopping",TRAVEL:"Travel",TRANSPORTATION:"Travel",ENTERTAINMENT:"Entertainment",RENT_AND_UTILITIES:"Bills & Utilities",MEDICAL:"Health & Wellness",PERSONAL_CARE:"Health & Wellness",HOME_IMPROVEMENT:"Home"};
 // Mirrors disciplan.bank_feed_is_card_payment and chase_checking classifyRow.
 const BANK_FEED_CARD_PAY_RE=/PAYMENT TO CHASE CARD ENDING|CHASE CREDIT CRD\s+(AUTOPAY|EPAY|RETRY PYMT)|AMERICAN EXPRESS ACH PMT|APPLECARD GSBANK|WF CREDIT CARD\s+AUTO PAY|WELLS FARGO CARD|BILT CARD|ORIG CO NAME:BILT/;
-const BANK_FEED_HINT_SOURCES={shopping:"Shopping",trips:"Trips",disciplan_tags:"Trips",journal:"Journal",mark:"Mark"};
+const BANK_FEED_HINT_SOURCES={gmail:"Gmail",shopping:"Shopping",trips:"Trips",disciplan_tags:"Trips",journal:"Journal",mark:"Mark"};
 
 function bankFeedMDY(iso){const[y,m,d]=String(iso||"").slice(0,10).split("-");return m&&d?`${m}/${d}/${y}`:""}
 function bankFeedShift(iso,n){const d=new Date(iso+"T00:00:00Z");d.setUTCDate(d.getUTCDate()+n);return d.toISOString().slice(0,10)}

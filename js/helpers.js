@@ -277,12 +277,28 @@ function attachTagSuggestions(input){
   if(!input||input.dataset.tagSuggestions)return input;
   input.dataset.tagSuggestions="1";
   input.setAttribute("autocomplete","off");
-  let menu=null,renderSeq=0,active=-1,blurTimer=null,choosing=false;
+  let menu=null,renderSeq=0,active=-1,blurTimer=null,choosing=false,inline=false;
   function hide(){
     if(menu){menu.remove();menu=null}
     window.removeEventListener("resize",hide);
     window.removeEventListener("scroll",hide,true);
+    if(window.visualViewport)window.visualViewport.removeEventListener("resize",reveal);
     active=-1;
+  }
+  // Phones: the on-screen keyboard covers the bottom of the page without
+  // changing innerHeight, so the chip row is scrolled above the visual viewport.
+  function reveal(){
+    const vv=window.visualViewport;
+    if(!menu||!vv)return;
+    const r=menu.getBoundingClientRect(),over=r.bottom+8-(vv.offsetTop+vv.height);
+    if(over<=0)return;
+    let el=menu.parentElement;
+    while(el&&el!==document.body){
+      const oy=getComputedStyle(el).overflowY;
+      if((oy==="auto"||oy==="scroll")&&el.scrollHeight>el.clientHeight){el.scrollTop+=over;return}
+      el=el.parentElement;
+    }
+    window.scrollBy(0,over);
   }
   function place(){
     if(!menu)return;
@@ -322,9 +338,21 @@ function attachTagSuggestions(input){
       ?tags.filter(t=>(t.name||"").toLowerCase().startsWith(q))
         .concat(tags.filter(t=>{const n=(t.name||"").toLowerCase();return!n.startsWith(q)&&n.includes(q)}))
       :tags;
-    const visible=matching.slice(0,6);
+    const mobile=isMobile();
+    const visible=matching.slice(0,mobile?10:6);
     hide();
     if(!visible.length)return;
+    inline=mobile;
+    if(mobile){
+      menu=h("div",{class:"tag-chips"});
+      visible.forEach(t=>menu.append(h("button",{type:"button",class:"tag-chip",onMousedown:e=>e.preventDefault(),onClick:()=>choose(t.name)},t.name)));
+      const ps=input.parentElement&&getComputedStyle(input.parentElement);
+      if(ps&&ps.display.includes("flex")&&!ps.flexDirection.startsWith("column"))input.parentElement.after(menu);
+      else input.after(menu);
+      reveal();
+      if(window.visualViewport)window.visualViewport.addEventListener("resize",reveal);
+      return;
+    }
     menu=h("div",{style:{position:"fixed",zIndex:"10020",minWidth:Math.max(180,input.getBoundingClientRect().width)+"px",maxWidth:"calc(100vw - 16px)",maxHeight:"220px",overflowY:"auto",background:"#17191d",border:"1px solid rgba(255,255,255,0.13)",borderRadius:"7px",boxShadow:"0 10px 28px rgba(0,0,0,0.45)",padding:"4px"}});
     menu.append(h("div",{style:{padding:"4px 8px 3px",fontSize:"9px",textTransform:"uppercase",letterSpacing:"0.06em",color:"rgba(255,255,255,0.3)"}},q?"Matching tags":"Recent tags"));
     visible.forEach(t=>{
@@ -339,7 +367,7 @@ function attachTagSuggestions(input){
   }
   input.addEventListener("focus",()=>{clearTimeout(blurTimer);render()});
   input.addEventListener("input",()=>{if(!choosing)render()});
-  input.addEventListener("blur",()=>{blurTimer=setTimeout(hide,120)});
+  input.addEventListener("blur",()=>{blurTimer=setTimeout(hide,inline?250:120)});
   input.addEventListener("keydown",e=>{
     if(e.key==="ArrowDown"){e.preventDefault();if(!menu)render();else setActive(active+1)}
     else if(e.key==="ArrowUp"){e.preventDefault();if(menu)setActive(active-1)}
