@@ -23,7 +23,7 @@ function transformCSVRow(row,profile,paymentType,bulkTag,index){
         if(cl._skip)return{...baseFields,amount_usd:amt,category_id:"financial",ai_confidence:"high",service_days:1,daily_cost:amt,_status:"skipped",_isDuplicate:false,_skipReason:cl._skip,_isBillPay:true};
         if(cl._payrollSkip){const inc=Math.round(-Math.abs(rawAmt)*100)/100;return{...baseFields,amount_usd:inc,category_id:"income",ai_confidence:"high",service_days:1,daily_cost:inc,_status:"skipped",_isDuplicate:false,_skipReason:"Payroll (payslip imported)",_isPayroll:true,_payrollAmount:Math.abs(rawAmt)};}
         if(cl._transfer){const impAmt=Math.round(-rawAmt*100)/100;return{...baseFields,amount_usd:impAmt,category_id:"financial",ai_confidence:"high",service_days:1,daily_cost:impAmt,_status:"pending",_isDuplicate:false,_skipReason:null,_isTransfer:true,_transferTo:cl._transferTo||"",_transferRaw:rawAmt};}
-        if(cl._income){const inc=Math.round(-Math.abs(rawAmt)*100)/100;return{...baseFields,amount_usd:inc,category_id:"income",ai_confidence:"medium",service_days:1,daily_cost:inc,_status:"pending",_isDuplicate:false,_skipReason:null,_isCredit:true};}
+        if(cl._income){const inc=Math.round(-Math.abs(rawAmt)*100)/100;return{...baseFields,amount_usd:inc,category_id:cl._category||"income",ai_confidence:cl._category?"high":"medium",service_days:1,daily_cost:inc,_status:"pending",_isDuplicate:false,_skipReason:null,_isCredit:true};}
         if(cl._zelle){const za=Math.round(-rawAmt*100)/100;return{...baseFields,amount_usd:za,category_id:"other",ai_confidence:"low",service_days:1,daily_cost:za,_status:"pending",_isDuplicate:false,_skipReason:null};}
       }
       // null → fall through to the default AI-categorized expense path below

@@ -3,11 +3,11 @@
 // synthetic statement row for its BANK_PROFILES layout and goes through
 // transformCSVRow unchanged. Plaid's sign matches amount_usd (positive = out).
 
-const BANK_FEED_PROFILES=["chase","chase_checking","amex","bilt","apple","wells_fargo"];
+const BANK_FEED_PROFILES=["chase","chase_checking","amex","bilt","apple","wells_fargo","schwab"];
 const BANK_FEED_PFC_CAT={FOOD_AND_DRINK:"Food & Drink",GENERAL_MERCHANDISE:"Shopping",TRAVEL:"Travel",TRANSPORTATION:"Travel",ENTERTAINMENT:"Entertainment",RENT_AND_UTILITIES:"Bills & Utilities",MEDICAL:"Health & Wellness",PERSONAL_CARE:"Health & Wellness",HOME_IMPROVEMENT:"Home"};
 // Mirrors disciplan.bank_feed_is_card_payment and chase_checking classifyRow.
 const BANK_FEED_CARD_PAY_RE=/PAYMENT TO CHASE CARD ENDING|CHASE CREDIT CRD\s+(AUTOPAY|EPAY|RETRY PYMT)|AMERICAN EXPRESS ACH PMT|APPLECARD GSBANK|WF CREDIT CARD\s+AUTO PAY|WELLS FARGO CARD|BILT CARD|ORIG CO NAME:BILT/;
-const BANK_FEED_HINT_SOURCES={gmail:"Gmail",shopping:"Shopping",trips:"Trips",disciplan_tags:"Trips",journal:"Journal",mark:"Mark"};
+const BANK_FEED_HINT_SOURCES={gmail:"Gmail",shopping:"Shopping",trips:"Trips",disciplan_tags:"Trips",journal:"Journal",mark:"Mark",disciplan_rules:"Disciplan rule"};
 
 function bankFeedMDY(iso){const[y,m,d]=String(iso||"").slice(0,10).split("-");return m&&d?`${m}/${d}/${y}`:""}
 function bankFeedShift(iso,n){const d=new Date(iso+"T00:00:00Z");d.setUTCDate(d.getUTCDate()+n);return d.toISOString().slice(0,10)}
@@ -48,6 +48,9 @@ function bankFeedRow(f,profileName){
   if(profileName==="wells_fargo"){
     // No Type column in the WF export; _cardPayment carries Plaid's card-payment read to classifyRow.
     return{DATE:bankFeedMDY(f.date),DESCRIPTION:name,AMOUNT:String(-amt),"CHECK #":"",STATUS:"Posted",_cardPayment:amt>0&&bankFeedIsCardPayment(f)};
+  }
+  if(profileName==="schwab"){
+    return{Date:bankFeedMDY(f.date),Description:name,Amount:String(-amt)};
   }
   const date=bankFeedMDY(f.authorized_date||f.date);
   const cat=bankFeedBankCategory(f);
@@ -120,6 +123,17 @@ function applyBankFeedHints(candidates,tagNames,linkInfo){
       c._linkToGroupId=linkInfo[lid].transaction_group_id||null;
     }
   }
+}
+
+// A Schwab ATM fee rebate whose withdrawal is still waiting in the same review
+// (bank_feed_precover left review_detail.rebate_for_feed_id) links to that staged row.
+function linkBankFeedRebates(candidates){
+  candidates.forEach(c=>{
+    const fid=c._feedRow&&c._feedRow.review_detail&&Number(c._feedRow.review_detail.rebate_for_feed_id);
+    if(!fid||c._linkToTransactionId||c._status==="skipped")return;
+    const si=candidates.findIndex(o=>o._feedId===fid&&o!==c&&o._status!=="skipped");
+    if(si>=0)c._linkToStagedIdx=si;
+  });
 }
 
 // Emailed rows (FEA-129E) come without Claude's trip hints, so suggest the trip
@@ -296,6 +310,7 @@ async function buildBankFeedReview(acct,bulkTag,onStatus){
   const linkInfo={};(links||[]).forEach(l=>{linkInfo[l.id]=l});
   suggestBankFeedTrips(candidates,tagRows,writeOwner());
   applyBankFeedHints(candidates,new Set((tagRows||[]).map(t=>String(t.name).toLowerCase())),linkInfo);
+  linkBankFeedRebates(candidates);
   onStatus("Checking for duplicates...");
   await findDuplicates(candidates,pt);
   await findFeedLedgerMatches(candidates,acct);
