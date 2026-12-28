@@ -1,6 +1,6 @@
 # Disciplan — Roadmap & Feedback Tracker
 
-**Last updated:** Dec 16, 2026 | [disciplan.netlify.app](https://disciplan.netlify.app) | Stack: index.html + js/*.js modules + Chart.js + Supabase
+**Last updated:** Dec 28, 2026 | [disciplan.netlify.app](https://disciplan.netlify.app) | Stack: index.html + js/*.js modules + Chart.js + Supabase
 
 ---
 
@@ -9,6 +9,17 @@
 ## 🚀 Releases
 
 ### v3.6 — Dec 16, 2026
+
+#### Unreleased
+<sub>Forwarded emails follow your note</sub>
+
+##### Features
+- **Notes that say exactly what you mean (FEA-134)** — Put a transaction number in a forwarding note ("link to transaction 17279", "link: 17279" or "#17279") and the import links to that transaction, whatever else matches. Notes can also be fields in any order, e.g. `Store: AliExpress | Link: 17279 | Amount: 1.24 | Tag: patagonia | Category: other`. A number that isn't in your ledger sets no link and says so. (~45,000 tokens)
+- **See why a link was chosen** — Email review says "From your note", "High match" or "Check this link" in front of each link, the edit form gives the reason, and problems with a note show under the row. (~8,000 tokens)
+
+##### Fixes
+- **Naming a card no longer links to its bill payment** — "on Chase Sapphire" in a note sent a $1.24 AliExpress credit to a $449.66 card payment. Account names are now ignored when looking for the merchant, and credits never link to bill payments or transfers. (~8,000 tokens)
+- **One row per Rakuten order** — Forwarding the same order again updates the row waiting for review, and a "confirmed" email for a credit already in the ledger is skipped. Order numbers with letters are read whole, Rakuten's pre-tax totals match the taxed charge, and the store name no longer includes the rest of the note. (~12,000 tokens)
 
 #### v3.6.0
 <sub>Sign in with Google, reset a forgotten password, change your password</sub>
@@ -1113,12 +1124,13 @@
 ---
 
 <details>
-<summary><strong>✅ Completed</strong> (182 items)</summary>
+<summary><strong>✅ Completed</strong> (183 items)</summary>
 
 
 
 | ID | Item | Type | Completed |
 |----|------|------|-----------|
+| FEA-134 | **Forwarding notes with explicit links and fields** — `inbound-email` reads transaction ids and `Store/Link/Amount/Tag(s)/Category` fields from the note; a named id is stored as `proposed_link.source='explicit'` and nothing automatic replaces it (webhook, `loadEmailImports`, `refreshEmailLinks`). Account names and account movements are left out of merchant matching; repeat Rakuten orders settle on `parsed_data.order_id`. Tests: `scripts/verify-email-import.mjs`. | Feature → Done | Dec 28 |
 | FEA-133 | **Google sign-in + forgot/change password** — "Continue with Google" (`signInWithOAuth`) attaches to the existing user by matching email (signups stay disabled; Google app in Testing with Mark + Shilpa as test users). "Forgot password?" (`resetPasswordForEmail`) emails a link that opens a set-new-password form (`AUTH_REDIRECT` in `js/config.js` reads the redirect hash before supabase-js consumes it); Settings Account card has Change password. Auth email goes through Postmark SMTP (server `disciplan`, sender mark@disciplan.dev). Auth startup waits for DOMContentLoaded; auth `site_url` fixed from localhost. | Feature → Done | Dec 16 |
 | FEA-132 | **Bank feed corrections from later emails** — Bank-feed emails apply in arrival order (latest wins). Waiting rows take the newer copy; a resend without `hints` keeps them. Changed date/authorized_date/amount on imported/covered rows, and ids in `accounts[].removed`, open `bank_feed_corrections` (one open per feed row) that the owner applies, deletes or ignores in Bank feed via `bank_feed_correction_resolve`; reverting supersedes, ignored stays closed. Apply needs the ledger amount to match the old bank amount and shifts date/service period. Reply email reports corrections and removals; Shilpa's instructions updated. | Feature → Done | Dec 13 |
 | FEA-131 | **Batch Splitwise splits + subscription toggle in import review** — Select rows (table checkboxes, phone Select mode) and stage one split across them: person, Splitwise friend or group (equal among checked members), ratio / custom % / $ each, per-row overrides, optional push; stages the same `_reimburse` spec as the single-row Reimburse. Each import row shows its predicted subscription (`subscription_match_preview`, sharing `subscription_match` with the trigger) with a toggle in the table, cards, edit form and one-by-one review, plus the email parser's `is_subscription` hint. Explicit `is_subscription=false` on insert now opts out of auto-linking; NULL still auto-links. | Feature → Done | Dec 13 |

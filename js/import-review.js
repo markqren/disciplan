@@ -1160,6 +1160,15 @@ async function commitImport(candidates,opts){
 
 // ---- EMAIL IMPORT REVIEW ----
 
+// How the proposed link was chosen, for the line under each description.
+// It goes first because phones cut off the end of the line.
+function emailLinkSourceLabel(c){
+  if(c._linkManual)return "Picked by you ";
+  if(hasExplicitLink(c)&&c._parsedData.proposed_link.id===c._linkToTransactionId)return "From your note ";
+  if(c._linkConfidence==="low")return "Check this link ";
+  return c._linkConfidence?c._linkConfidence[0].toUpperCase()+c._linkConfidence.slice(1)+" match ":"";
+}
+
 function renderEmailReviewTable(container,candidates){
   container.innerHTML="";
   const rerender=()=>renderEmailReviewTable(container,candidates);
@@ -1275,15 +1284,20 @@ function renderEmailReviewTable(container,candidates){
     const descTd=h("td",{style:{maxWidth:"220px",cursor:"pointer"},onClick:()=>{if(c._status!=="committed")openEmailEditModal(candidates,idx,container)}});
     const descMain=h("div",{style:{color:c._status==="skipped"?"rgba(255,255,255,0.35)":"rgba(255,255,255,0.85)",textDecoration:c._status==="skipped"?"line-through":"none",overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap"}});
     descMain.textContent=(importIsCashbackElected(c)?"\uD83C\uDFC6 ":"")+c.description+(c._linkToTransactionId?" \uD83D\uDD17":"");
-    const descSub=h("div",{style:{fontSize:"10px",color:c._linkToTransactionId?"rgba(74,111,165,0.85)":"rgba(255,255,255,0.25)",overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap"}});
+    const linkWeak=!!c._linkToTransactionId&&c._linkConfidence==="low";
+    const descSub=h("div",{style:{fontSize:"10px",color:linkWeak?"var(--y)":c._linkToTransactionId?"rgba(74,111,165,0.85)":"rgba(255,255,255,0.25)",overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap"}});
     if(c._linkToTransactionId&&c._linkDisplay){
-      descSub.textContent=`\u2192 ${c._linkDisplay.description||"transaction"} ${fmtF(c._linkDisplay.amount_usd)}${c._linkDisplay.date?" \u00b7 "+fmtD(c._linkDisplay.date):""}${c._linkConfidence?" \u00b7 "+c._linkConfidence+" match":""}`;
+      descSub.textContent=`${emailLinkSourceLabel(c)}\u2192 ${c._linkDisplay.description||"transaction"} ${fmtF(c._linkDisplay.amount_usd)}${c._linkDisplay.date?" \u00b7 "+fmtD(c._linkDisplay.date):""}`;
+      if(c._linkReason)descSub.title=c._linkReason;
     }else if(c._parsedData?.type==="cashback_earned"&&!c._skipReason){
       descSub.textContent="No purchase yet \u00b7 you'll be asked to link it when the purchase is imported";
     }else{
       descSub.textContent=c._skipReason||c._emailSubject||"";
     }
     descTd.append(descMain,descSub);
+    if((c._parseErrors||[]).length&&c._status!=="committed"){
+      descTd.append(h("div",{style:{fontSize:"10px",color:"var(--y)",marginTop:"1px",whiteSpace:"normal"}},"\u26A0 "+c._parseErrors.join(" ")));
+    }
     if(isMobile()&&importSubOn(c))descTd.append(h("div",{style:{fontSize:"10px",color:"var(--g)",marginTop:"1px"}},"\uD83D\uDD04 "+importSubLabel(c)));
     tr.append(descTd);
 
@@ -1553,7 +1567,7 @@ function openEmailEditModal(candidates,idx,reviewContainer){
       const row=h("div",{style:{display:"flex",justifyContent:"space-between",alignItems:"center",padding:"8px 10px",background:"rgba(74,111,165,0.12)",borderRadius:"6px"}});
       const left=h("div");
       const _cf=c._linkConfidence;
-      const _cfBadge=_cf?`<span style="font-size:9px;background:${_cf==="high"?"rgba(129,178,154,0.22)":"rgba(242,204,143,0.2)"};color:${_cf==="high"?"var(--g)":"#F2CC8F"};padding:1px 5px;border-radius:3px;margin-left:6px">suggested \u00b7 ${_cf}</span>`:"";
+      const _cfBadge=_cf?`<span style="font-size:9px;background:${_cf==="high"?"rgba(129,178,154,0.22)":"rgba(242,204,143,0.2)"};color:${_cf==="high"?"var(--g)":"#F2CC8F"};padding:1px 5px;border-radius:3px;margin-left:6px">${hasExplicitLink(c)&&c._parsedData.proposed_link.id===c._linkToTransactionId?"from your note":"suggested \u00b7 "+_cf}</span>`:"";
       left.innerHTML=`<div style="color:rgba(255,255,255,0.75);font-size:12px">\uD83D\uDD17 ${(info.description||"Transaction #"+c._linkToTransactionId).replace(/</g,"&lt;")}${_cfBadge}</div><div style="color:rgba(255,255,255,0.4);font-size:10px">${info.date?fmtD(info.date):""}${info.category_id?" \u00b7 "+info.category_id:""}${info.payment_type?" \u00b7 "+info.payment_type:""}</div>`;
       row.append(left);
       const right=h("div",{style:{display:"flex",alignItems:"center",gap:"8px"}});
@@ -1563,6 +1577,7 @@ function openEmailEditModal(candidates,idx,reviewContainer){
       }},"Unlink"));
       row.append(right);
       linkBody.append(row);
+      if(c._linkReason&&!c._linkManual)linkBody.append(h("div",{style:{fontSize:"10px",color:_cf==="low"?"var(--y)":"rgba(255,255,255,0.35)",marginTop:"4px"}},"Why: "+c._linkReason));
       const changeBtn=h("button",{class:"pg-btn",style:{fontSize:"10px",color:"var(--b)",marginTop:"6px"},onClick:()=>{changeBtn.style.display="none";emBuildLinkSearch(linkBody)}},"\u2026 Change Link");
       linkBody.append(changeBtn);
     }else{
@@ -1588,6 +1603,7 @@ function openEmailEditModal(candidates,idx,reviewContainer){
           const row=h("div",{style:{display:"flex",justifyContent:"space-between",alignItems:"center",padding:"6px 8px",cursor:"pointer",borderBottom:"1px solid rgba(255,255,255,0.04)",borderRadius:"4px"},onClick:()=>{
             c._linkToTransactionId=r.id;c._linkToGroupId=r.transaction_group_id||null;delete c._linkCleared;c._linkManual=true;
             c._linkDisplay={description:r.description,date:r.date,amount_usd:r.amount_usd,category_id:r.category_id,payment_type:r.payment_type};
+            c._linkConfidence=null;c._linkReason="";
             wrap.remove();emRenderLink();
           }});
           row.innerHTML=`<div><div style="color:rgba(255,255,255,0.7)">${(r.description||"").replace(/</g,"&lt;")}</div><div style="color:rgba(255,255,255,0.35);font-size:10px">${fmtD(r.date)} \u00b7 ${r.category_id||""} \u00b7 ${r.payment_type||""}</div></div><div style="font-family:var(--mono);color:rgba(255,255,255,0.6);white-space:nowrap;margin-left:8px">${fmtF(r.amount_usd)}</div>`;

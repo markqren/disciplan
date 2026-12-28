@@ -129,6 +129,31 @@ interface ForwardingNote {
   tag: string | null;
   paymentType: string | null;
   servicePeriodHint: string | null; // natural language service period from user note
+  storeName: string | null;         // "Store: X" (or "Merchant: X")
+  amount: number | null;            // "Amount: 1.24"
+  linkIds: number[];                // ledger ids the note names: "link to transaction 17279", "#17279"
+  explicitCategory: boolean;        // the note has a "Category: X" field
+}
+
+// A ledger id named in the note. "transaction 17279", "txn #17279", "link: 17279",
+// "link to 17279" and "#17279" all count. A bare number after "link to" needs four
+// digits so "link to 500 dollar one" is not read as an id, and dates are left alone.
+const NOTE_LINK_ID = /(?:(?:\blink(?:ed)?\s+(?:it\s+)?(?:to\s+)?)?\b(?:transaction|txn)\s*(?:id\b)?\s*[:#]?\s*#?(\d{2,9})|\blink(?:ed)?\s*:\s*(?:(?:to|transaction|txn)\s*)*#?(\d{2,9})|\blink(?:ed)?\s+(?:it\s+)?(?:to\s+)?(\d{4,9})|(?:^|[\s(|,;])#(\d{2,9}))(?![\w]|[\/.-]\d)/gi;
+
+// "Key: value" fields, in any order, split by "|" or on their own lines.
+const NOTE_FIELD_KEYS = "store|merchant|link|amount|tags?|category|cat";
+const NOTE_FIELD = new RegExp(`(?:^|[\\s|,;])(${NOTE_FIELD_KEYS})\\s*:[ \\t]*([^|\\n]*?)(?=\\s*(?:\\||\\n|$)|[\\s,;]+(?:${NOTE_FIELD_KEYS})\\s*:)`, "gi");
+
+// The store is the first few words of a note, before any detail:
+// "AliExpress. Link to ..." / "Expedia - hotel in Montevideo" / "Petsmart for $7.66."
+function storeFromNote(note: string | null | undefined): string | null {
+  const first = String(note || "")
+    .replace(/^\s*(?:store|merchant)\s*:\s*/i, "")
+    .split(/\n|\||;|[.!](?=\s|$)|\s[-\u2013\u2014]\s|\s*\(|\s+for\s+(?=\$?\d)|\s+\$|\s+category\s*:/i)[0]
+    .replace(/[,:\s]+$/, "").trim();
+  if (!first || first.split(/\s+/).length > 4) return null;
+  if (/^(?:link|make sure|please|tag|this|for)\b/i.test(first)) return null;
+  return first;
 }
 
 // Convert an HTML body to plaintext that preserves line breaks well enough for the
@@ -193,13 +218,54 @@ function extractForwardingNoteFrom(textBody: string | null): ForwardingNote | nu
     tag: null,
     paymentType: null,
     servicePeriodHint: null,
+    storeName: null,
+    amount: null,
+    linkIds: [],
+    explicitCategory: false,
   };
 
-  // Extract tag: #japan or tag:japan
-  const tagMatch = noteText.match(/#(\w+)|tag:(\w+)/i);
+  // Mail clients hard-wrap long lines, so a "|" note can break inside a value.
+  if (noteText.includes("|")) noteText = noteText.replace(/\s+/g, " ").trim();
+
+  // Ledger ids come out first so "#17279" is never read as a tag.
+  noteText = noteText.replace(NOTE_LINK_ID, (_m, a, b, c, d) => {
+    const id = Number(a || b || c || d);
+    if (!result.linkIds.includes(id)) result.linkIds.push(id);
+    return " ";
+  }).trim();
+
+  // "Store: X | Amount: 1.24 | Tag: patagonia | Category: other"
+  for (const m of noteText.matchAll(NOTE_FIELD)) {
+    const key = m[1].toLowerCase();
+    const value = m[2].trim();
+    if (!value) continue;
+    if (key === "store" || key === "merchant") {
+      if (!result.storeName) result.storeName = storeFromNote(value) || value;
+    } else if (key === "amount") {
+      const n = parseFloat(value.replace(/[$,\s]/g, ""));
+      if (Number.isFinite(n)) result.amount = Math.abs(n);
+    } else if (key === "tag") {
+      // "Tag: big sur" on its own line is one tag. Mid-sentence, only the next word is.
+      const lineStart = /(?:^|[|\n])[\s|]*$/.test(noteText.slice(0, m.index + m[0].indexOf(m[1])));
+      const tag = lineStart ? value : value.split(/\s+/)[0];
+      result.tag = tag.toLowerCase().replace(/^#/, "").replace(/[).,;]+$/, "");
+    } else if (key === "tags") {
+      result.tag = value.toLowerCase().split(",").map(t => t.trim().replace(/^#/, "")).filter(Boolean).join(", ");
+    } else if (key === "category" || key === "cat") {
+      const cat = CATEGORY_KEYWORDS[value.toLowerCase().split(/\s+/)[0]];
+      if (cat) {
+        result.category = cat;
+        result.categoryConfidence = "high";
+        result.explicitCategory = true;
+      }
+    }
+  }
+
+  // Extract tag: #japan, tag:japan or (tag: japan)
+  const tagMatch = noteText.match(/(?:^|[\s(|,;])#([\w-]+)|\btag:\s*#?([\w-]+)/i);
   if (tagMatch) {
-    result.tag = (tagMatch[1] || tagMatch[2]).toLowerCase();
-    noteText = noteText.replace(tagMatch[0], "").trim();
+    if (!result.tag) result.tag = (tagMatch[1] || tagMatch[2]).toLowerCase();
+    noteText = noteText.replace(tagMatch[0], " ").trim();
   }
 
   // Extract payment type: pt:chase sapphire or card:bilt
@@ -230,7 +296,9 @@ function extractForwardingNoteFrom(textBody: string | null): ForwardingNote | nu
 
   // Check remaining text for category keyword (first word)
   const words = noteText.toLowerCase().split(/\s+/).filter(Boolean);
-  if (words.length > 0 && CATEGORY_KEYWORDS[words[0]]) {
+  if (result.explicitCategory) {
+    result.descriptionHint = noteText || null;
+  } else if (words.length > 0 && CATEGORY_KEYWORDS[words[0]]) {
     result.category = CATEGORY_KEYWORDS[words[0]];
     result.categoryConfidence = "high";
     if (words.length > 1) {
@@ -522,7 +590,7 @@ function parseRakutenEmail({ subject: rawSubject, text, html, forwardingNote }: 
 
   // Order number: in HTML as "Order number</td>...<td>9731724334</td>"
   // After stripping: "Order number  9731724334"
-  const orderMatch = stripped.match(/Order number\s+([a-f0-9-]+)/i);
+  const orderMatch = stripped.match(/Order number\s+([a-z0-9-]*\d[a-z0-9-]*|[a-z0-9-]{5,})/i);
   if (orderMatch) orderId = orderMatch[1];
 
   // Order date: "Online order date</td>...<td>3/13/26</td>"
@@ -553,10 +621,10 @@ function parseRakutenEmail({ subject: rawSubject, text, html, forwardingNote }: 
       .trim() || null;
   }
 
-  // Use forwarding note as store name hint (user types "Sixt" when forwarding)
-  if (!storeName && forwardingNote?.descriptionHint) {
-    storeName = forwardingNote.descriptionHint;
-  }
+  // The note names the store when the subject doesn't (user types "Sixt" when forwarding).
+  // Only the store: the rest of the note is instructions, not part of the name.
+  if (forwardingNote?.storeName) storeName = forwardingNote.storeName;
+  else if (!storeName) storeName = storeFromNote(forwardingNote?.descriptionHint);
 
   // The cashback amount is NEGATIVE because it's money owed to Mark (a credit)
   // Following the Rakuten Working Capital pattern from FEA-37:
@@ -707,9 +775,28 @@ const MEMO_ALIASES: Record<string, string[]> = {
 
 const MERCHANT_STOP = new Set(["the", "and", "for", "you", "your", "from", "with", "this", "that", "paid", "payment", "venmo", "email", "fwd", "forwarded", "reimbursement", "reimbursed", "reimburse", "splitwise", "cash", "back", "attribute", "restaurant", "note", "transaction", "into", "onto", "was", "are", "but", "not", "its", "per", "via"]);
 
+// Accounts whose name is more than a merchant word. "on Chase Sapphire" in a note
+// says which card paid, and must not find "Chase Sapphire Bill Payment".
+const ACCOUNT_NAMES = /\b(?:(?:chase|amex|american express|td|wells fargo|venmo)\s+(?:sapphire(?:\s+(?:reserve|preferred))?|freedom|united(?:\s+club)?|aeroplan|chequing|checking|savings|rose gold|gold(?:\s+card)?|us|visa|debit|tfsa|credit(?:\s+card)?)|charles schwab|capital one|first republic|healthequity(?:\s+(?:fsa|hsa))?|bilt(?:\s+card)?|amex)\b/gi;
+const stripAccounts = (blob: string) => blob.replace(/\s+/g, " ").replace(ACCOUNT_NAMES, " . ");
+
+// Money moving between accounts. Cashback and reimbursements never pay these back.
+function isAccountMovement(c: { description: string; category_id: string }): boolean {
+  return c.category_id === "financial" &&
+    /\b(?:bill\s+pa(?:id|yment)|autopay|auto(?:matic)?\s+pay(?:ment)?|card\s+(?:pmt|payment)|credit\s+crd|payment\s+thank|transfer|payout)\b/i.test(c.description || "");
+}
+
+// Does the note mention this merchant, even by a single word ("AliExpress")?
+function noteNamesMerchant(note: string, description: string): boolean {
+  const words = new Set(keywordTokens(stripAccounts(note), 40));
+  return keywordTokens(description, 40).some(w => !GENERIC_WORDS.has(w) && words.has(w));
+}
+const GENERIC_WORDS = new Set(["restaurant", "groceries", "purchase", "subscription", "transaction", "order", "hotel", "flight", "booking", "trip", "store", "link", "note"]);
+
 // Two-word merchant names from the note, with the counterparty removed.
 // "Fish Cheeks" survives. "Sophie" does not.
-function merchantPhrases(blob: string, counterparty: string): string[] {
+function merchantPhrases(rawBlob: string, counterparty: string): string[] {
+  const blob = stripAccounts(rawBlob).replace(/\s\.\s/g, " xx ");
   const person = new Set(counterparty.toLowerCase().replace(/[^a-z\s]/g, " ").split(/\s+/).filter(w => w.length >= 3));
   const words = blob.toLowerCase().replace(/[^a-z0-9\s]/g, " ").split(/\s+/).filter(Boolean);
   const keep = (w: string) => w.length >= 3 && !MERCHANT_STOP.has(w) && !person.has(w);
@@ -744,19 +831,72 @@ function preferNamedCharge(candidates: LinkCandidate[], phrases: string[], email
   return named[0];
 }
 
-function keywordTokens(blob: string): string[] {
+function keywordTokens(blob: string, max = 8): string[] {
   const stop = new Set(["the", "and", "for", "you", "your", "from", "with", "this", "that", "paid", "payment", "venmo", "email", "fwd", "forwarded", "reimbursement", "reimbursed", "splitwise", "cash", "back"]);
   const words = blob.toLowerCase().replace(/[^a-z0-9\s]/g, " ").split(/\s+/).filter(Boolean);
   const tokens = words.filter(w => w.length >= 4 && !stop.has(w));
   for (const w of words) {
     if (MEMO_ALIASES[w]) tokens.push(...MEMO_ALIASES[w]);
   }
-  return [...new Set(tokens)].slice(0, 8);
+  return [...new Set(tokens)].slice(0, max);
+}
+
+// The rows a note names by id. They must belong to the household this inbox imports
+// into: pending_imports.household_id is left to its column default (1).
+const INBOX_HOUSEHOLD_ID = 1;
+async function fetchNamedLinks(
+  supabase: ReturnType<typeof createClient>,
+  ids: number[],
+): Promise<{ found: LinkCandidate[]; missing: number[] }> {
+  if (!ids.length) return { found: [], missing: [] };
+  const { data, error } = await supabase.from("transactions")
+    .select("id, date, description, amount_usd, category_id, payment_type, transaction_group_id")
+    .in("id", ids).eq("household_id", INBOX_HOUSEHOLD_ID);
+  if (error) console.error("Named link lookup failed:", error);
+  const rows = (data || []) as LinkCandidate[];
+  const found = ids.map(id => rows.find(r => Number(r.id) === id)).filter((r): r is LinkCandidate => !!r);
+  return { found, missing: ids.filter(id => !rows.some(r => Number(r.id) === id)) };
+}
+
+function toProposedLink(c: LinkCandidate, source: ProposedLink["source"], confidence: string, reason: string): ProposedLink {
+  return {
+    id: c.id,
+    transaction_group_id: c.transaction_group_id,
+    description: c.description,
+    date: c.date,
+    amount_usd: Number(c.amount_usd),
+    category_id: c.category_id,
+    payment_type: c.payment_type,
+    confidence,
+    reason: reason.slice(0, 240),
+    source,
+  };
+}
+
+// An id in the note beats every other way of picking a link. With one row it is that
+// row's link. With several rows the note doesn't say which row it means unless the
+// model matched it, so only a row already pointing at a named id is locked in.
+function applyNamedLinks(items: (AIResult | null)[], ids: number[], found: LinkCandidate[]): (AIResult | null)[] {
+  if (!ids.length) return items;
+  if (items.length > 1) {
+    return items.map(item => {
+      const link = (item as ReviewItem | null)?.proposed_link;
+      const named = link && found.find(f => Number(f.id) === Number(link.id));
+      return named ? { ...item, proposed_link: toProposedLink(named, "explicit", "high", `Your note names transaction ${named.id}.`) } as ReviewItem : item;
+    });
+  }
+  const item = { ...(items[0] || {}) } as ReviewItem;
+  delete item.proposed_link;
+  if (found.length) {
+    item.proposed_link = toProposedLink(found[0], "explicit", "high", `Your note names transaction ${found[0].id}.`);
+    if (item.kind === "reimbursement" && found[0].category_id) item.category_id = item.cat = found[0].category_id;
+  }
+  return [item];
 }
 
 async function fetchLinkCandidates(
   supabase: ReturnType<typeof createClient>,
-  hints: { text: string; counterparty?: string },
+  hints: { text: string; counterparty?: string; named?: LinkCandidate[] },
 ): Promise<LinkCandidate[]> {
   const since = new Date(Date.now() - 180 * 86_400_000).toISOString().slice(0, 10);
   const select = "id, date, description, amount_usd, category_id, payment_type, transaction_group_id";
@@ -774,7 +914,7 @@ async function fetchLinkCandidates(
       add(data as LinkCandidate[]);
     }
     // Amount is not a filter. A reimbursement is often one person's small share of a much larger bill.
-    for (const tok of keywordTokens(hints.text)) {
+    for (const tok of keywordTokens(stripAccounts(hints.text))) {
       const { data } = await supabase.from("transactions").select(select)
         .gt("amount_usd", 0).ilike("description", `%${tok.replace(/[%_]/g, "")}%`)
         .gte("date", since).order("date", { ascending: false }).limit(8);
@@ -789,10 +929,11 @@ async function fetchLinkCandidates(
   } catch (e) {
     console.error("Link candidate lookup failed:", e);
   }
-  const rows = [...seen.values()];
+  const pinned = hints.named || [];
+  const rows = [...seen.values()].filter(r => !isAccountMovement(r) && !pinned.some(p => p.id === r.id));
   const named = rows.filter(r => phrases.some(p => (r.description || "").toLowerCase().includes(p)));
   const rest = rows.filter(r => !named.includes(r));
-  return [...named, ...rest].slice(0, 30);
+  return [...pinned, ...named, ...rest].slice(0, 30);
 }
 
 interface ProposedLink {
@@ -805,6 +946,8 @@ interface ProposedLink {
   payment_type: string;
   confidence: string;
   reason: string;
+  // explicit: the note gave the id. model: the review picked it. matched: found by merchant name.
+  source: "explicit" | "model" | "matched";
 }
 
 type ReviewItem = AIResult & { proposed_link?: ProposedLink; kind?: string; order_id?: string };
@@ -813,7 +956,7 @@ const REVIEW_SYSTEM = `You review a forwarded personal-finance email and propose
 Decide how many rows the email holds. Most emails are one row. Return one row per separate amount the email itemizes as its own purchase, order, or cashback: a Rakuten email listing two stores with their own order numbers is two rows. Never add a row for a total or subtotal that sums other rows. Several items paid as one charge stay one row. The user's forwarding note can name or split the items (e.g. "Petsmart for $7.66. Lego for 3.97"); follow it, matching names to rows by amount.
 Deterministic parsers often miss fields when the email layout changes. Do not refuse just because a field is missing or a parser returned nothing — infer the transaction from the subject, body, and the user's forwarding note.
 Money leaving the user's accounts is a positive amount_usd (expense). Money coming in (reimbursement, refund, cashback, income) is a negative amount_usd.
-A reimbursement, Splitwise settlement, or "X paid you" should link to the existing expense it pays back. Match on merchant, person, or memo. Amounts often differ because a reimbursement is only one person's share of a larger bill — still link it. A matching merchant name beats an exact dollar amount. Do not link to a different merchant just because the dollars and the payment app match. Prefer the original card or cash charge over a Splitwise row when both describe the same meal. Only return a link_transaction_id from the candidate list. Omit the key when nothing in the list is the same purchase.
+A reimbursement, Splitwise settlement, or "X paid you" should link to the existing expense it pays back. Match on merchant, person, or memo. Amounts often differ because a reimbursement is only one person's share of a larger bill — still link it. A matching merchant name beats an exact dollar amount. Do not link to a different merchant just because the dollars and the payment app match. Prefer the original card or cash charge over a Splitwise row when both describe the same meal. Only return a link_transaction_id from the candidate list. Omit the key when nothing in the list is the same purchase. When the forwarding note gives a transaction id, use that id. An account name in the note ("on Chase Sapphire") says which card paid, it is not the merchant. Never link to a card bill payment or a transfer.
 A Venmo memo that is only "JX" means Jiangxi Bistro ("JX Bistro") for this user. When a candidate is that restaurant, link the reimbursement to the card charge and set link_confidence to "low" unless the email or forwarding note spells out Bistro, in which case use "medium" or "high". Still make the link. Use the restaurant category, not clothes.
 Categories: entertainment, food, groceries, restaurant, home, rent, furniture, health, personal, clothes, tech, transportation, utilities, financial, other, income.
 Reimbursements keep the parent expense's category when you link; otherwise use the forwarding note. Descriptions: "Reimbursed - {what} - {FirstName}" for money in from a person, "Venmo - {Person}" for money out, "Rakuten - {Store}" for cashback (category income, payment_type Rakuten).
@@ -831,12 +974,13 @@ async function aiReviewEmail(
   fromAddr: string,
   textBody: string,
   forwardingNote: ForwardingNote | null,
+  namedLinks: LinkCandidate[] = [],
 ): Promise<ReviewItem[] | null> {
   if (!ANTHROPIC_KEY) return null;
 
   const hintText = [subject, forwardingNote?.raw || "", parsed?.description || "", String(parsed?.parsed_data?.counterparty || ""), String(parsed?.parsed_data?.note || "")].join(" ");
   const counterparty = String(parsed?.parsed_data?.counterparty || "");
-  const candidates = await fetchLinkCandidates(supabase, { text: hintText, counterparty });
+  const candidates = await fetchLinkCandidates(supabase, { text: hintText, counterparty, named: namedLinks });
   const candidateBlock = candidates.length
     ? candidates.map(c => `#${c.id} | ${c.date} | ${c.description} | $${Number(c.amount_usd).toFixed(2)} | ${c.category_id} | ${c.payment_type}`).join("\n")
     : "(none)";
@@ -905,12 +1049,14 @@ ${candidateBlock}`;
 
       const linkId = Number(raw.link_transaction_id);
       let match = candidates.find(c => c.id === linkId);
+      let linkSource: ProposedLink["source"] = "model";
       // Memo "JX" with no explicit restaurant name: still propose the Jiangxi
       // card charge, at low confidence, when the model did not pick an id.
       if (!match && /\bjx\b/i.test(rowHint) && !/\bbistro\b/i.test(forwardingNote?.raw || "")) {
         const card = candidates.filter(c => /jiangxi|bistro/i.test(c.description) && !/splitwise/i.test(c.payment_type || ""));
         match = card[0];
         if (match) {
+          linkSource = "matched";
           raw.link_confidence = "low";
           raw.link_reason = "Memo is only JX, inferred as Jiangxi Bistro.";
         }
@@ -919,11 +1065,13 @@ ${candidateBlock}`;
       const named = preferNamedCharge(candidates, phrases, (row.date as string) || parsed?.date || null);
       if (named) {
         const picked = match;
-        const modelHasName = !!picked && phrases.some(p => (picked?.description || "").toLowerCase().includes(p));
+        const modelHasName = !!picked && (phrases.some(p => (picked?.description || "").toLowerCase().includes(p)) ||
+          noteNamesMerchant(rowHint, picked?.description || ""));
         const modelIsSplit = !!picked && /splitwise/i.test(picked?.payment_type || "");
         const namedIsCard = !/splitwise/i.test(named.payment_type || "");
-        if (!modelHasName || (modelIsSplit && namedIsCard)) {
+        if (!namedLinks.some(l => l.id === picked?.id) && (!modelHasName || (modelIsSplit && namedIsCard))) {
           match = named;
+          linkSource = "matched";
           raw.link_confidence = /splitwise/i.test(named.payment_type || "") ? "medium" : "high";
           raw.link_reason = modelHasName
             ? "Same meal. Linked the card charge rather than the Splitwise copy."
@@ -932,17 +1080,7 @@ ${candidateBlock}`;
       }
       let proposed_link: ProposedLink | undefined;
       if (match) {
-        proposed_link = {
-          id: match.id,
-          transaction_group_id: match.transaction_group_id,
-          description: match.description,
-          date: match.date,
-          amount_usd: Number(match.amount_usd),
-          category_id: match.category_id,
-          payment_type: match.payment_type,
-          confidence: raw.link_confidence || "medium",
-          reason: String(raw.link_reason || "").slice(0, 240),
-        };
+        proposed_link = toProposedLink(match, linkSource, String(raw.link_confidence || "medium"), String(raw.link_reason || ""));
       }
 
       const amount = typeof raw.amount_usd === "number" ? raw.amount_usd : (rows.length > 1 ? null : (parsed?.amount_usd ?? null));
@@ -1392,8 +1530,10 @@ function buildCandidate(
   aiResult: AIResult | null,
   emailMeta: EmailMeta,
   forwardingNote: ForwardingNote | null,
+  multi = false,
 ): Record<string, unknown> {
   const base: Record<string, unknown> = parsed ? { ...parsed } : {};
+  const rowErrors: string[] = [...emailMeta.parse_errors];
 
   // LLM review fills anything the parser missed, and is the whole proposal
   // when no parser matched. A successful parser keeps its amount when the
@@ -1414,10 +1554,24 @@ function buildCandidate(
     }
   }
 
+  // "Amount: 1.24" fills a missing amount. The email's own figure wins when they differ.
+  if (forwardingNote?.amount != null && !multi) {
+    const have = Math.abs(Number(base.amount_usd) || 0);
+    if (!have) {
+      const moneyIn = source === "rakuten" || ["reimbursement", "cashback", "income"].includes(String((aiResult as ReviewItem | null)?.kind || ""));
+      base.amount_usd = moneyIn ? -forwardingNote.amount : forwardingNote.amount;
+      base.daily_cost = base.amount_usd;
+    } else if (Math.abs(have - forwardingNote.amount) > 0.005) {
+      rowErrors.push(`Your note says $${forwardingNote.amount.toFixed(2)} but the email says $${have.toFixed(2)}. Kept the email's amount.`);
+    }
+  }
+
   // AI enrichment: description, category, tag improvements
-  const ai_category = aiResult?.cat || (base.category_id as string) || null;
+  const ai_category = (forwardingNote?.explicitCategory && forwardingNote.category) || aiResult?.cat || (base.category_id as string) || null;
   const ai_confidence = aiResult?.conf || aiResult?.confidence || (base.category_id ? "medium" : "low");
-  const ai_description = aiResult?.desc || (base.description as string) || null;
+  const ai_description = (source === "rakuten" && forwardingNote?.storeName && !multi)
+    ? `Rakuten - ${forwardingNote.storeName}`
+    : aiResult?.desc || (base.description as string) || null;
 
   // AI-extracted tag (from forwarding note interpretation)
   const ai_tag = aiResult?.tag || null;
@@ -1479,7 +1633,7 @@ function buildCandidate(
     ai_confidence,
     ai_description,
     parsed_data: parsedData,
-    parse_errors: emailMeta.parse_errors.length ? emailMeta.parse_errors : null,
+    parse_errors: rowErrors.length ? rowErrors : null,
     email_subject: emailMeta.email_subject,
     email_from: emailMeta.email_from,
     email_body_text: emailMeta.email_body_text?.slice(0, MAX_TEXT_BODY) || null,
@@ -1490,6 +1644,74 @@ function buildCandidate(
     forwarding_category: forwardingNote?.category || null,
     forwarding_hint: forwardingNote?.descriptionHint || null,
   };
+}
+
+// Rakuten emails twice about one order ("on its way", then "confirmed"), and a note
+// can be corrected by forwarding again. The order number says it is the same credit.
+//   waiting for review -> update that row (a forward without a note keeps the old note's details)
+//   already in the ledger -> keep a skipped row that says so
+async function settleRepeatOrder(
+  supabase: ReturnType<typeof createClient>,
+  candidate: Record<string, unknown>,
+): Promise<{ action: "insert" } | { action: "update"; id: number; row: Record<string, unknown> }> {
+  const pd = (candidate.parsed_data || {}) as Record<string, unknown>;
+  const orderId = String(pd.order_id || "").trim();
+  if (candidate.source !== "rakuten" || !orderId) return { action: "insert" };
+
+  const { data, error } = await supabase.from("pending_imports")
+    .select("id, status, description, amount_usd, parsed_data")
+    .eq("source", "rakuten").eq("parsed_data->>order_id", orderId)
+    .order("id", { ascending: false }).limit(20);
+  if (error) {
+    console.error("Repeat order lookup failed:", error);
+    return { action: "insert" };
+  }
+  const earlier = (data || []) as { id: number; status: string; description: string; amount_usd: number; parsed_data: Record<string, unknown> | null }[];
+  const amount = Number(candidate.amount_usd) || 0;
+  const errors = (candidate.parse_errors as string[] | null) || [];
+
+  const waiting = earlier.find(r => r.status === "pending");
+  if (waiting) {
+    if (candidate.forwarding_note) {
+      // A corrected note without an id must not lose a link the earlier note named.
+      const oldLink = waiting.parsed_data?.proposed_link as ProposedLink | undefined;
+      const newLink = pd.proposed_link as ProposedLink | undefined;
+      if (oldLink?.source === "explicit" && newLink?.source !== "explicit" && !errors.length) pd.proposed_link = oldLink;
+      return { action: "update", id: waiting.id, row: { ...candidate, parsed_data: pd } };
+    }
+    const row: Record<string, unknown> = {
+      email_message_id: candidate.email_message_id,
+      parsed_data: { ...pd, ...(waiting.parsed_data || {}), order_amount: waiting.parsed_data?.order_amount ?? pd.order_amount ?? null },
+    };
+    if (amount && Math.abs(amount - Number(waiting.amount_usd)) > 0.005) {
+      row.amount_usd = amount;
+      row.daily_cost = candidate.daily_cost;
+      row.service_start = candidate.service_start;
+      row.service_end = candidate.service_end;
+      row.service_days = candidate.service_days;
+      (row.parsed_data as Record<string, unknown>).cashback_amount = Math.abs(amount);
+      row.parse_errors = [...errors, `Rakuten changed this from $${Math.abs(Number(waiting.amount_usd)).toFixed(2)} to $${Math.abs(amount).toFixed(2)}.`];
+    }
+    return { action: "update", id: waiting.id, row };
+  }
+
+  const saved = earlier.find(r => r.status === "committed");
+  if (saved && candidate.date) {
+    // Undone or deleted imports leave a committed row behind, so check the ledger itself.
+    const from = new Date(Date.parse(`${candidate.date}T00:00:00Z`) - 7 * 86_400_000).toISOString().slice(0, 10);
+    const { data: ledger } = await supabase.from("transactions")
+      .select("id, description").eq("payment_type", "Rakuten").eq("amount_usd", amount)
+      .eq("household_id", INBOX_HOUSEHOLD_ID).gte("date", from)
+      .order("date", { ascending: true }).limit(1);
+    const hit = (ledger || [])[0] as { id: number; description: string } | undefined;
+    if (hit) {
+      candidate.status = "skipped";
+      candidate.parse_errors = [...errors, `Already in the ledger: Rakuten order ${orderId} was saved as "${hit.description}" (transaction ${hit.id}).`];
+    } else if (Math.abs(amount - Number(saved.amount_usd)) > 0.005) {
+      candidate.parse_errors = [...errors, `Rakuten order ${orderId} was imported before as $${Math.abs(Number(saved.amount_usd)).toFixed(2)}. Check it isn't the same cash back.`];
+    }
+  }
+  return { action: "insert" };
 }
 
 // The token in the payload is the credential (anyone can forge a From header);
@@ -1800,9 +2022,13 @@ Reply with the lesson OR "NONE" — nothing else.`,
   // review call fails, fall back to the older categorizer.
   // The review decides how many rows the email holds (e.g. one per store in a
   // multi-store Rakuten notice).
+  const namedIds = forwardingNote?.linkIds || [];
+  const named = await fetchNamedLinks(supabase, namedIds);
+  for (const id of named.missing) parseErrors.push(`Your note names transaction ${id}, but it isn't in the ledger. No link was set from it.`);
+
   let aiResults: (AIResult | null)[] = [];
   try {
-    aiResults = (await aiReviewEmail(supabase, source, parsed, subject || "", fromAddr || "", textBody || htmlToText(htmlBody || ""), forwardingNote)) || [];
+    aiResults = (await aiReviewEmail(supabase, source, parsed, subject || "", fromAddr || "", textBody || htmlToText(htmlBody || ""), forwardingNote, named.found)) || [];
   } catch (e) {
     console.error("AI review error:", e);
   }
@@ -1815,6 +2041,7 @@ Reply with the lesson OR "NONE" — nothing else.`,
     }
     aiResults = [fallback];
   }
+  aiResults = applyNamedLinks(aiResults, namedIds, named.found);
 
   // 7. Build one candidate row per reviewed transaction
   const emailMeta = {
@@ -1846,7 +2073,7 @@ Reply with the lesson OR "NONE" — nothing else.`,
         },
       };
     }
-    const candidate = buildCandidate(source, rowParsed, aiResult, emailMeta, forwardingNote);
+    const candidate = buildCandidate(source, rowParsed, aiResult, emailMeta, forwardingNote, multi);
 
     // 7.5. Fallback date from email received date
     if (!candidate.date && emailDate) {
@@ -1861,7 +2088,18 @@ Reply with the lesson OR "NONE" — nothing else.`,
   const aiResult = aiResults[0];
 
   // 8. Insert into pending_imports
-  const { error } = await supabase.from("pending_imports").insert(candidates);
+  const inserts: Record<string, unknown>[] = [];
+  let updated = 0;
+  let error: { message: string } | null = null;
+  for (const c of candidates) {
+    const settled = await settleRepeatOrder(supabase, c);
+    if (settled.action === "insert") { inserts.push(c); continue; }
+    const { error: updErr } = await supabase.from("pending_imports")
+      .update({ ...settled.row, updated_at: new Date().toISOString() })
+      .eq("id", settled.id).eq("status", "pending");
+    if (updErr) error = updErr; else updated++;
+  }
+  if (!error && inserts.length) ({ error } = await supabase.from("pending_imports").insert(inserts));
   if (error) {
     console.error("DB insert error:", error);
     return new Response(JSON.stringify({ error: error.message }), {
@@ -1875,6 +2113,7 @@ Reply with the lesson OR "NONE" — nothing else.`,
     status: "ok",
     source,
     rows: candidates.length,
+    updated,
     forwarding_note: forwardingNote?.raw || null,
     is_subscription: candidate.is_subscription || false,
     service_period: aiResult?.service_period || null,

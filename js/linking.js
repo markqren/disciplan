@@ -24,8 +24,15 @@ function cleanRakutenStore(s){
 // linking. Returns the txn row (stamped with _confidence + _matchScore) or null.
 //   name matched (guaranteed) ............ 40
 //   order total matches (within 2%/$0.50)  45   -> "high"
+//   order total plus tax (up to 12% over)  40   -> "high" (Rakuten quotes pre-tax totals)
 //   date within 3 / 10 / 21 / 45 days .... 20 / 15 / 10 / 5
 const RAKUTEN_MATCH_BAR=55;
+const RAKUTEN_TAX_MAX=1.12;
+// Card bill payments, transfers and payouts are never what a credit pays back.
+// Same rule as isAccountMovement in supabase/functions/inbound-email/index.ts.
+function isAccountMovement(t){
+  return t.category_id==="financial"&&/\b(?:bill\s+pa(?:id|yment)|autopay|auto(?:matic)?\s+pay(?:ment)?|card\s+(?:pmt|payment)|credit\s+crd|payment\s+thank|transfer|payout)\b/i.test(t.description||"");
+}
 async function findRakutenParentMatch(storeName,orderAmount,searchDate){
   const clean=cleanRakutenStore(storeName);
   if(!clean)return null;
@@ -33,14 +40,16 @@ async function findRakutenParentMatch(storeName,orderAmount,searchDate){
   if(isNaN(base))return null;
   const from=new Date(base.getTime()-45*864e5).toISOString().slice(0,10);
   const to=new Date(base.getTime()+15*864e5).toISOString().slice(0,10);
-  const matches=await sb(`transactions?description=ilike.*${encodeURIComponent(clean)}*&date=gte.${from}&date=lte.${to}&amount_usd=gt.0&order=date.desc&limit=25&select=id,date,description,amount_usd,category_id,payment_type,transaction_group_id,service_start,service_end`+ownerQS());
+  const matches=(await sb(`transactions?description=ilike.*${encodeURIComponent(clean)}*&date=gte.${from}&date=lte.${to}&amount_usd=gt.0&order=date.desc&limit=25&select=id,date,description,amount_usd,category_id,payment_type,transaction_group_id,service_start,service_end`+ownerQS())).filter(m=>!isAccountMovement(m));
   if(!matches.length)return null;
   const daysFromBase=m=>Math.abs(new Date(m.date+"T00:00:00")-base)/864e5;
   const tol=orderAmount>0?Math.max(0.5,orderAmount*0.02):0;
   const uniqueBonus=matches.length===1?10:0; // a lone name match in-window is unambiguous
   const scoreOf=m=>{
     let s=40+uniqueBonus; // name matched (guaranteed by the ILIKE filter)
-    if(orderAmount>0&&Math.abs(Math.abs(m.amount_usd)-orderAmount)<=tol)s+=45; // order total confirms it
+    const amt=Math.abs(m.amount_usd);
+    if(orderAmount>0&&Math.abs(amt-orderAmount)<=tol)s+=45; // order total confirms it
+    else if(orderAmount>0&&amt>orderAmount&&amt<=orderAmount*RAKUTEN_TAX_MAX+0.01)s+=40; // same total with tax on top
     const d=daysFromBase(m);
     if(d<=3)s+=20;else if(d<=10)s+=15;else if(d<=21)s+=10;else if(d<=45)s+=5;
     return s;
@@ -59,13 +68,22 @@ async function findRakutenParentMatch(storeName,orderAmount,searchDate){
 // Words that show up in reimbursement labels but are not a merchant.
 const EMAIL_LINK_STOP=new Set(["the","and","for","you","your","from","with","this","that","paid","payment","venmo","email","fwd","forwarded","reimbursement","reimbursed","reimburse","splitwise","cash","back","attribute","restaurant","note","transaction","into","onto","was","are","but","not","its","per","via"]);
 
+// "on Chase Sapphire" in a note says which card paid. It is not the merchant.
+// Single-word accounts (Uber, Apple, Amazon) are merchants too, so they stay.
+function stripAccountNames(s){
+  const names=PTS.concat(["Chase United Club"]).filter(p=>p.includes(" ")||p==="AMEX"||p==="Bilt").sort((a,b)=>b.length-a.length);
+  let out=String(s||"").replace(/\s+/g," ");
+  for(const n of names)out=out.replace(new RegExp("\\b"+n.replace(/[.*+?^${}()|[\]\\]/g,"\\$&")+"\\b","gi")," xx ");
+  return out;
+}
+
 // Merchant phrases from the description and the forwarding note. The counterparty's
 // name is left out so "Sophie" does not become the thing we search for.
 function emailLinkHints(c){
   const pd=c._parsedData||{};
   const person=new Set(String(pd.counterparty||"").toLowerCase().replace(/[^a-z\s]/g," ").split(/\s+/).filter(w=>w.length>=3));
   const blob=[c.description,pd.forwarding_note,pd.note].filter(Boolean).join(" ");
-  const words=blob.toLowerCase().replace(/[^a-z0-9\s]/g," ").split(/\s+/).filter(Boolean);
+  const words=stripAccountNames(blob).toLowerCase().replace(/[^a-z0-9\s]/g," ").split(/\s+/).filter(Boolean);
   const keep=w=>w.length>=3&&!EMAIL_LINK_STOP.has(w)&&!person.has(w);
   const phrases=[];
   for(let i=0;i<words.length-1;i++){
@@ -79,7 +97,7 @@ function emailLinkHints(c){
 // merchant (Soba Noodle $50 for a Fish Cheeks dinner) does not.
 function scoreEmailParent(txn,hints){
   const desc=String(txn.description||"").toLowerCase();
-  if(/^reimbursed\b/.test(desc))return null;
+  if(/^reimbursed\b/.test(desc)||isAccountMovement(txn))return null;
   if(!hints.phrases.some(p=>desc.includes(p)))return null;
   let score=120;
   const pt=String(txn.payment_type||"");
@@ -124,11 +142,18 @@ async function findEmailParentMatch(c){
   };
 }
 
+// The note gave the transaction id. Nothing automatic replaces that link.
+function hasExplicitLink(c){
+  const link=c._parsedData&&c._parsedData.proposed_link;
+  return !!(link&&link.id&&link.source==="explicit");
+}
+
 function applyEmailLink(c,match){
   const txn=match.txn;
   c._linkToTransactionId=txn.id;
   c._linkToGroupId=txn.transaction_group_id||null;
   c._linkConfidence=match.confidence;
+  c._linkReason=match.reason||"";
   c._linkDisplay={description:txn.description,date:txn.date,amount_usd:txn.amount_usd,category_id:txn.category_id,payment_type:txn.payment_type};
   delete c._linkCleared;
   if(!c._parsedData)c._parsedData={};
@@ -136,7 +161,7 @@ function applyEmailLink(c,match){
     id:txn.id,transaction_group_id:txn.transaction_group_id||null,
     description:txn.description,date:txn.date,amount_usd:Number(txn.amount_usd),
     category_id:txn.category_id,payment_type:txn.payment_type,
-    confidence:match.confidence,reason:match.reason
+    confidence:match.confidence,reason:match.reason,source:"matched"
   };
   if(Number(c.amount_usd)<0&&txn.category_id)c.category_id=txn.category_id;
 }
@@ -146,7 +171,7 @@ function applyEmailLink(c,match){
 async function refreshEmailLinks(candidates){
   let updated=0;
   for(const c of candidates){
-    if(c._status==="committed"||c._linkManual)continue;
+    if(c._status==="committed"||c._linkManual||hasExplicitLink(c))continue;
     if(c._parsedData&&c._parsedData.type==="cashback_earned")continue;
     const match=await findEmailParentMatch(c);
     if(!match||c._linkToTransactionId===match.txn.id)continue;
@@ -159,14 +184,28 @@ async function refreshEmailLinks(candidates){
   return updated;
 }
 
+// Look for the purchase behind a Rakuten credit: by the description first, then by
+// the store name alone ("Expedia" when the description is "Expedia - hotel in Montevideo").
+async function findRakutenParentFor(c){
+  const pd=c._parsedData||{};
+  const amt=parseFloat(pd.order_amount)||0,when=pd.order_date||c.date;
+  const tried=new Set();
+  for(const name of [c.description,pd.store_name,String(c.description||"").replace(/^rakuten\s*[-\u2013]\s*/i,"").split(/\s[-\u2013]\s/)[0]]){
+    const key=cleanRakutenStore(name).toLowerCase();
+    if(!key||key==="unknown store"||tried.has(key))continue;
+    tried.add(key);
+    const parent=await findRakutenParentMatch(name,amt,when);
+    if(parent)return parent;
+  }
+  return null;
+}
+
 async function linkRakutenCashback(rakutenCandidates,allValid,createdTxns){
   for(const c of rakutenCandidates){
     const idx=allValid.indexOf(c);
     const newTxn=createdTxns[idx];
     if(!newTxn?.id)continue;
     const store=c.description||c._parsedData.store_name;
-    const orderAmt=parseFloat(c._parsedData.order_amount)||0;
-    const searchDate=c._parsedData.order_date||c.date;
     try{
       // Use the link the reviewer saw/confirmed before approving; otherwise search.
       // An explicit unlink (_linkCleared) suppresses the fallback search.
@@ -175,7 +214,7 @@ async function linkRakutenCashback(rakutenCandidates,allValid,createdTxns){
         const got=await sb(`transactions?id=eq.${c._linkToTransactionId}&limit=1&select=id,date,description,amount_usd,category_id,payment_type,transaction_group_id,service_start,service_end`);
         parent=got&&got[0];
       }
-      if(!parent&&!c._linkCleared)parent=await findRakutenParentMatch(store,orderAmt,searchDate);
+      if(!parent&&!c._linkCleared)parent=await findRakutenParentFor(c);
       if(parent){
         await linkToGroup(parent,{id:newTxn.id,transaction_group_id:newTxn.transaction_group_id||null});
         // Inherit category and service dates from the parent purchase.
@@ -201,7 +240,7 @@ async function linkRakutenCashback(rakutenCandidates,allValid,createdTxns){
       }
       console.log(parent
         ?`Rakuten: linked "${c.description}" to "${parent.description}" (cat: ${parent.category_id}) + cashback record`
-        :`Rakuten: no parent found for "${store}" around ${searchDate} \u2014 cashback record only`);
+        :`Rakuten: no parent found for "${store}" around ${c.date} \u2014 cashback record only`);
     }catch(e){console.error(`Rakuten link error for "${store}":`,e)}
   }
 }
