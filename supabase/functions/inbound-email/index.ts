@@ -1714,6 +1714,48 @@ async function settleRepeatOrder(
   return { action: "insert" };
 }
 
+// Who may send email into Disciplan: household members' sign-in addresses, plus any
+// extra addresses in preferences key "import_senders" ({"address": "owner"}, e.g. a
+// second mailbox). Returns address -> owner, or null when the lookup itself failed.
+// This stops mail from strangers. It does not stop a forged From on its own: that
+// needs the webhook secret (INBOUND_EMAIL_REQUIRE_SECRET).
+async function approvedSenders(supabase: ReturnType<typeof createClient>): Promise<Map<string, string> | null> {
+  try {
+    const [profiles, users, extra] = await Promise.all([
+      supabase.from("profiles").select("auth_uid, owner").eq("household_id", INBOX_HOUSEHOLD_ID),
+      supabase.auth.admin.listUsers({ page: 1, perPage: 200 }),
+      supabase.from("preferences").select("value").eq("key", "import_senders").limit(1),
+    ]);
+    if (profiles.error || users.error || extra.error) throw profiles.error || users.error || extra.error;
+    const ownerByUid = new Map<string, string>();
+    for (const p of (profiles.data || []) as { auth_uid: string; owner: string }[]) ownerByUid.set(p.auth_uid, p.owner);
+    const senders = new Map<string, string>();
+    for (const u of users.data?.users || []) {
+      const owner = ownerByUid.get(u.id);
+      if (owner && u.email) senders.set(u.email.toLowerCase(), owner);
+    }
+    let aliases = (extra.data?.[0] as { value?: unknown } | undefined)?.value;
+    if (typeof aliases === "string") { try { aliases = JSON.parse(aliases); } catch { aliases = null; } }
+    const owners = new Set(ownerByUid.values());
+    for (const [email, owner] of Object.entries((aliases && typeof aliases === "object" ? aliases : {}) as Record<string, unknown>)) {
+      if (typeof owner === "string" && owners.has(owner)) senders.set(email.trim().toLowerCase(), owner);
+    }
+    return senders.size ? senders : null;
+  } catch (e) {
+    console.error("Approved sender lookup failed:", e);
+    return null;
+  }
+}
+
+// The secret Postmark was given, from a header, Basic auth, or ?key= on the webhook URL.
+function webhookSecret(req: Request): string {
+  const header = req.headers.get("X-Webhook-Secret");
+  if (header) return header;
+  const basic = (req.headers.get("Authorization") || "").match(/^Basic\s+(.+)$/i);
+  if (basic) { try { return atob(basic[1]).split(":").slice(1).join(":"); } catch { return basic[1]; } }
+  try { return new URL(req.url).searchParams.get("key") || ""; } catch { return ""; }
+}
+
 // The token in the payload is the credential (anyone can forge a From header);
 // bank_feed_email_receive checks it with the sender. Always 200 so Postmark doesn't retry.
 async function handleBankFeedEmail(supabase: ReturnType<typeof createClient>, payload: any): Promise<Response> {
@@ -1761,8 +1803,11 @@ Deno.serve(async (req: Request): Promise<Response> => {
   }
 
   // 1. Validate webhook secret
-  const reqSecret = req.headers.get("X-Webhook-Secret");
-  if (WEBHOOK_SECRET && reqSecret && reqSecret !== WEBHOOK_SECRET) {
+  // A wrong secret is always refused. A missing one is refused once
+  // INBOUND_EMAIL_REQUIRE_SECRET is "true" (set it after Postmark's webhook URL carries the secret).
+  const reqSecret = webhookSecret(req);
+  const requireSecret = Deno.env.get("INBOUND_EMAIL_REQUIRE_SECRET") === "true";
+  if (WEBHOOK_SECRET && (reqSecret ? reqSecret !== WEBHOOK_SECRET : requireSecret)) {
     return new Response("Unauthorized", { status: 401 });
   }
 
@@ -1783,6 +1828,18 @@ Deno.serve(async (req: Request): Promise<Response> => {
   // 3.4. Bank feed sent by a household member's Claude (FEA-129E)
   if (subject && BANK_FEED_SUBJECT.test(subject)) {
     return await handleBankFeedEmail(supabase, payload);
+  }
+
+  // 3.45. Everything below is only for approved senders. A failed lookup answers 500
+  // so Postmark retries later. An unapproved sender gets 200 and nothing is stored.
+  const senders = await approvedSenders(supabase);
+  if (!senders) {
+    return new Response(JSON.stringify({ error: "sender lookup failed" }), { status: 500, headers: { "Content-Type": "application/json" } });
+  }
+  const sentBy = senders.get(senderEmail(payload));
+  if (!sentBy) {
+    console.warn(`Ignored email from unapproved sender ${senderEmail(payload) || "(none)"}: ${String(subject || "").slice(0, 80)}`);
+    return new Response(JSON.stringify({ status: "ignored", reason: "sender_not_approved" }), { status: 200, headers: { "Content-Type": "application/json" } });
   }
 
   // 3.5. Insight feedback reply handler
@@ -2074,6 +2131,8 @@ Reply with the lesson OR "NONE" — nothing else.`,
       };
     }
     const candidate = buildCandidate(source, rowParsed, aiResult, emailMeta, forwardingNote, multi);
+
+    (candidate.parsed_data as Record<string, unknown>).sent_by = sentBy;
 
     // 7.5. Fallback date from email received date
     if (!candidate.date && emailDate) {
