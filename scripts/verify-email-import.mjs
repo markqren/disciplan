@@ -69,7 +69,7 @@ fs.writeFileSync(path.join(tmp, "index.ts"), src);
 fs.copyFileSync(path.join(fnDir, "bank-feed-email.ts"), path.join(tmp, "bank-feed-email.ts"));
 await import(pathToFileURL(path.join(tmp, "index.ts")).href);
 fs.rmSync(tmp, { recursive: true });
-const quiet = console.error; console.error = () => {};
+const quiet = console.error; console.error = () => {}; console.warn = () => {};
 
 // ── Fixtures ──
 const today = new Date();
