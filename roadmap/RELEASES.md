@@ -11,6 +11,18 @@
 
 ### v3.6 — Dec 16, 2026
 
+#### Unreleased
+<sub>Forwarded emails follow your note</sub>
+
+##### Features
+- **Notes that say exactly what you mean (FEA-134)** — Put a transaction number in a forwarding note ("link to transaction 17279", "link: 17279" or "#17279") and the import links to that transaction, whatever else matches. Notes can also be fields in any order, e.g. `Store: AliExpress | Link: 17279 | Amount: 1.24 | Tag: patagonia | Category: other`. A number that isn't in your ledger sets no link and says so. (~45,000 tokens)
+- **See why a link was chosen** — Email review says "From your note", "High match" or "Check this link" in front of each link, the edit form gives the reason, and problems with a note show under the row. (~8,000 tokens)
+
+##### Fixes
+- **Naming a card no longer links to its bill payment** — "on Chase Sapphire" in a note sent a $1.24 AliExpress credit to a $449.66 card payment. Account names are now ignored when looking for the merchant, and credits never link to bill payments or transfers. (~8,000 tokens)
+- **Import inbox only takes mail from the household** — The inbox address is in a public repo and accepted email from anyone. It now takes mail only from members' sign-in addresses plus extra addresses listed in the `import_senders` preference; anything else is ignored before any AI call. Forging a sender is still possible until Postmark's webhook URL carries the secret and `INBOUND_EMAIL_REQUIRE_SECRET` is set to `true`. Each import records who sent it. (~12,000 tokens)
+- **One row per Rakuten order** — Forwarding the same order again updates the row waiting for review, and a "confirmed" email for a credit already in the ledger is skipped. Order numbers with letters are read whole, Rakuten's pre-tax totals match the taxed charge, and the store name no longer includes the rest of the note. (~12,000 tokens)
+
 #### v3.6.0
 <sub>Sign in with Google, reset a forgotten password, change your password</sub>
 

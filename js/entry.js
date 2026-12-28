@@ -414,7 +414,7 @@ function renderEntry(el,opts){
       emailCandidates=rows.map(r=>({
         _id:r.id,_status:"pending",_isDuplicate:false,_source:r.source,
         _emailSubject:r.email_subject,_emailBodyText:r.email_body_text,
-        _parsedData:r.parsed_data||{},
+        _parsedData:r.parsed_data||{},_parseErrors:r.parse_errors||[],
         date:r.date,description:r.description||r.ai_description||r.email_subject,
         amount_usd:parseFloat(r.amount_usd)||0,category_id:r.category_id||r.ai_category||"other",
         ai_confidence:r.ai_confidence||"low",
@@ -429,6 +429,7 @@ function renderEntry(el,opts){
         c._linkToTransactionId=link.id;
         c._linkToGroupId=link.transaction_group_id||null;
         c._linkConfidence=link.confidence||null;
+        c._linkReason=link.reason||"";
         c._linkDisplay={description:link.description,date:link.date,amount_usd:link.amount_usd,category_id:link.category_id,payment_type:link.payment_type};
       }
       const ptGroups={};
@@ -436,18 +437,16 @@ function renderEntry(el,opts){
       for(const[pt,group]of Object.entries(ptGroups)){await findDuplicates(group,pt)}
       // Pre-resolve Rakuten cashback → parent purchase so the reviewer sees (and can
       // adjust) the link target before approving. Matched on store + order total + date.
+      // A transaction id in the forwarding note is final, so those rows are left alone.
       await Promise.all(emailCandidates.map(async c=>{
-        if(c._parsedData?.type!=="cashback_earned")return;
+        if(c._parsedData?.type!=="cashback_earned"||hasExplicitLink(c))return;
         try{
-          const parent=await findRakutenParentMatch(
-            c.description||c._parsedData.store_name,
-            parseFloat(c._parsedData.order_amount)||0,
-            c._parsedData.order_date||c.date
-          );
+          const parent=await findRakutenParentFor(c);
           if(parent){
             c._linkToTransactionId=parent.id;
             c._linkToGroupId=parent.transaction_group_id||null;
             c._linkConfidence=parent._confidence||null;
+            c._linkReason="Matched by store name"+(parseFloat(c._parsedData.order_amount)?", order total":"")+" and date.";
             c._linkDisplay={description:parent.description,date:parent.date,amount_usd:parent.amount_usd,category_id:parent.category_id,payment_type:parent.payment_type};
           }
         }catch(e){console.warn("Rakuten parent lookup failed:",e)}
