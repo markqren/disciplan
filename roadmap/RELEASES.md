@@ -11,6 +11,12 @@
 
 ### v3.7 — Dec 28, 2026
 
+#### v3.7.4
+<sub>Splits belong to whoever paid, not whoever is signed in</sub>
+
+##### Fixes
+- **Splits made in another member's ledger (FEA-139)** — Importing Shilpa's bank feed from Mark's login treated "Mark" as the payer, so his share was dropped without a word and Splitwise recorded him as having paid. The owner of the charge now decides who paid and who gets the share. Those shares wait in the other person's approvals, which add the expense to Splitwise with the right payer; a split with someone outside the household asks for the payer's own login. (~30,000 tokens)
+
 #### v3.7.3
 <sub>Utilities cover what they cover, not always a month</sub>
 

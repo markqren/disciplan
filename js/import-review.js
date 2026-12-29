@@ -762,7 +762,7 @@ function openTransferSplitwise(c,txn,onSet){
 function defaultSplitPerson(){
   try{
     if(typeof householdMembers!=="undefined"&&householdMembers&&householdMembers.length){
-      const other=householdMembers.find(m=>m.owner!==currentOwner);
+      const me=splitOwner();const other=householdMembers.find(m=>m.owner!==me);
       if(other&&other.display_name)return other.display_name;
     }
   }catch(e){}
@@ -1045,7 +1045,7 @@ async function commitImport(candidates,opts){
   valid.forEach((c,i)=>{
     const spec=c._reimburse||(c._splitRent&&{person:c._splitRent.person||"Shilpa",ratio:c._splitRent.ratio||0.5,paymentType:"Splitwise",note:"",credit:"",pushSw:!!c._splitRent.push});
     if(!spec||!spec.person||!inserted[i]?.id)return;
-    splitItems.push(splitQueueItem({id:inserted[i].id,date:c.date,description:c.description,category_id:c.category_id,amount_usd:Math.round(c.amount_usd*100)/100,service_start:c.service_start,service_end:c.service_end,transaction_group_id:inserted[i].transaction_group_id||null,tags:parseTags((c.tag||"").toLowerCase())},spec,batchId));
+    splitItems.push(splitQueueItem({id:inserted[i].id,owner:inserted[i].owner,date:c.date,description:c.description,category_id:c.category_id,amount_usd:Math.round(c.amount_usd*100)/100,service_start:c.service_start,service_end:c.service_end,transaction_group_id:inserted[i].transaction_group_id||null,tags:parseTags((c.tag||"").toLowerCase())},spec,batchId));
   });
   queueSplits(splitItems);
   valid.forEach(c=>c._status="committed");

@@ -34,6 +34,7 @@ async function pushStagedSplit(txn,r,spec){
   const shouldPush=!!(spec.swPayload||spec.pushSw);
   if(shouldPush){
     try{
+      if(splitwiseHandoff(txn,spec.person))return{swExpenseId:null,swError:null,pushed:false,handoff:true};
       let res=null;
       if(spec.swPayload){
         const payload=Object.assign({},spec.swPayload,{
@@ -336,7 +337,7 @@ function fillReimburseForm(modal,txn,opts){
       <div style="margin-bottom:4px;color:#fff;font-weight:600">${desc}</div>
       <div style="font-size:11px;color:rgba(255,255,255,0.5)">${fmtF(-amt)} \u00B7 ${rPt.value} \u00B7 ${txn.category_id}</div>
       <div style="font-size:11px;color:rgba(74,111,165,0.7);margin-top:4px">\uD83D\uDD17 Linked to: ${txn.description}</div>`;
-    if(swGroupActive()&&typeof resolveHouseholdOwner==="function"&&resolveHouseholdOwner(selectedPerson)){
+    if(swGroupActive()&&typeof resolveHouseholdOwner==="function"&&resolveHouseholdOwner(selectedPerson,splitOwner(txn))){
       const householdShare=currentHouseholdShareAmt();
       rPreview.innerHTML+=`<div style="font-size:11px;color:rgba(129,178,154,0.8);margin-top:4px">\uD83E\uDD1D ${selectedPerson}'s ledger share: ${householdShare>0?fmtF(householdShare):"select their group row"}</div>`;
     }
@@ -365,7 +366,7 @@ function fillReimburseForm(modal,txn,opts){
     const reimbAmt=currentReimbAmt();
     if(reimbAmt<=0){errEl.textContent="Reimbursement amount must be greater than $0.";return}
     const householdShareAmt=currentHouseholdShareAmt();
-    const mirrorsToHousehold=typeof resolveHouseholdOwner==="function"&&!!resolveHouseholdOwner(person);
+    const mirrorsToHousehold=typeof resolveHouseholdOwner==="function"&&!!resolveHouseholdOwner(person,splitOwner(txn));
     if(swGroupActive()&&mirrorsToHousehold&&!(householdShareAmt>0)){
       errEl.textContent=`Select ${person}'s row in the Splitwise group before creating the reimbursement.`;
       return;
@@ -399,7 +400,10 @@ function fillReimburseForm(modal,txn,opts){
       const dbEl=document.getElementById("dbStatus");
       if(dbEl)dbEl.textContent=`\u25CF ${state.txnCount.toLocaleString()} txns`;
       if(typeof opts.onCreated==="function")opts.onCreated();
-      if(swPayload){
+      let handoff=false;
+      if(swPayload){try{handoff=splitwiseHandoff(txn,person)}catch(e){swPayload=null;alert("Reimbursement saved. "+e.message)}}
+      if(handoff)checkPendingSharedTxns();
+      else if(swPayload){
         pushSwPayload(swPayload).then(()=>{
           if(msg){msg.textContent="Reimbursement created \u00B7 pushed to Splitwise";msg.classList.remove("hidden");setTimeout(()=>msg.classList.add("hidden"),3000)}
         }).catch(e=>alert("Reimbursement saved, but Splitwise push failed: "+e.message));

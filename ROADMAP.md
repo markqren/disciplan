@@ -10,6 +10,12 @@
 
 ### v3.7 — Dec 28, 2026
 
+#### v3.7.4
+<sub>Splits belong to whoever paid, not whoever is signed in</sub>
+
+##### Fixes
+- **Splits made in another member's ledger (FEA-139)** — Importing Shilpa's bank feed from Mark's login treated "Mark" as the payer, so his share was dropped without a word and Splitwise recorded him as having paid. The owner of the charge now decides who paid and who gets the share. Those shares wait in the other person's approvals, which add the expense to Splitwise with the right payer; a split with someone outside the household asks for the payer's own login. (~30,000 tokens)
+
 #### v3.7.3
 <sub>Utilities cover what they cover, not always a month</sub>
 
@@ -1156,12 +1162,13 @@
 ---
 
 <details>
-<summary><strong>✅ Completed</strong> (186 items)</summary>
+<summary><strong>✅ Completed</strong> (187 items)</summary>
 
 
 
 | ID | Item | Type | Completed |
 |----|------|------|-----------|
+| FEA-139 | **Splits on behalf of another member** — `splitOwner(txn)` in `js/linking.js` replaces `currentOwner` in reimbursements and shares; `splitwiseHandoff` stops a push from the wrong payer. Tests: two cases in `scripts/verify-split-queue.mjs`. | Bug → Done | Dec 29 |
 | FEA-138 | **Inferred utility periods** — `utilityPeriod()` in `js/helpers.js` reads the text, trip tag window, subscription flag, amount and the categorizer's `days`; `getDefStart/getDefEnd` take `(text, ctx)` and `setDefaultPeriod(c)` replaces the repeated import code. `import-agent` gains `single_day`. Tests: `scripts/verify-utility-periods.mjs`. | Feature → Done | Dec 29 |
 | FEA-137 | **Receiver can push a share to Splitwise** — `splitwise-share` creates the expense from the owing member's connection with `users[0]` = payer, dedupes by a `Disciplan #<txn>` note, and writes the payer's `splitwise_expenses` row. Shared-transactions modal gains Approve all. Tests: `scripts/verify-splitwise-share.mjs`. | Feature → Done | Dec 29 |
 | FEA-136 | **Resumable import splits** — `js/split-queue.js` stores each split in localStorage before it runs and drops it when the reimbursement, the member share and the Splitwise expense all exist; a banner finishes leftovers after a reload. Bank feed rows are marked imported before the splits. Ledger select mode gains Split. `scripts/verify-split-queue.mjs` cuts the save at every request. | Feature → Done | Dec 28 |

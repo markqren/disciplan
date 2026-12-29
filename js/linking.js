@@ -479,12 +479,30 @@ async function fetchReimburseFriends(){
   }
   try{
     if(typeof householdMembers!=="undefined"&&householdMembers){
-      householdMembers.forEach(m=>{if(m.owner!==currentOwner)add(m.display_name)});
+      const me=splitOwner();householdMembers.forEach(m=>{if(m.owner!==me)add(m.display_name)});
     }
   }catch(e){}
   const reimbRows=await sb("transactions?description=like.Reimbursed*&amount_usd=lt.0&select=description,date&order=date.desc&limit=5000");
   for(const r of reimbRows){const m=r.description.match(/-\s*(\w+)\s*$/);if(m)add(m[1])}
   return result.slice(0,15);
+}
+
+// Whose charge is being split. Mark can work in Shilpa's ledger from his own login, so
+// "me" in a split is the owner of the charge (or of the open ledger), never the login.
+function splitOwner(txn){
+  const o=txn&&txn.owner;
+  if(o!=null&&(typeof canWriteOwner!=="function"||canWriteOwner(o)))return o;
+  return typeof writeOwner==="function"?writeOwner():currentOwner;
+}
+// Splitwise records the login that calls it as the payer, so a charge someone else paid
+// can't be pushed from here. When the other side is a household member their share waits
+// as "not on Splitwise", and approving it adds the expense with the right payer (FEA-137).
+function splitwiseHandoff(txn,person){
+  const me=splitOwner(txn);
+  if(me==null||me===currentOwner)return false;
+  if(resolveHouseholdOwner(person,me))return true;
+  const m=(householdMembers||[]).find(x=>x.owner===me);
+  throw new Error(`${(m&&m.display_name)||me} paid this, so it has to be added to Splitwise from their login`);
 }
 
 async function createReimbursement(originalTxn,person,splitRatio,paymentType,note,credit,householdShareAmount){
@@ -511,6 +529,8 @@ async function createReimbursement(originalTxn,person,splitRatio,paymentType,not
     service_days:serviceDays,
     credit:paymentType==="Transfer"?(credit||""):""
   };
+  const me=splitOwner(originalTxn);
+  if(me!=null)newTxn.owner=me;
   const result=await sb("transactions",{method:"POST",headers:{"Prefer":"return=representation"},body:JSON.stringify(newTxn)});
   const newId=result[0]?.id;
   let groupId=null;
@@ -631,12 +651,12 @@ async function saveSwFriendMap(label,friend,group){
 }
 
 // Resolve a free-text person name to another household member's owner key.
-function resolveHouseholdOwner(person){
+function resolveHouseholdOwner(person,me=splitOwner()){
   if(!person||!householdMembers||!householdMembers.length)return null;
   const p=person.trim().toLowerCase();
   if(!p)return null;
   for(const m of householdMembers){
-    if(m.owner===currentOwner)continue;
+    if(m.owner===me)continue;
     const dn=(m.display_name||"").toLowerCase();
     const fn=dn.split(" ")[0];
     if(dn===p||fn===p||m.owner.toLowerCase()===p||(fn&&p.startsWith(fn)))return m.owner;
@@ -647,7 +667,8 @@ function resolveHouseholdOwner(person){
 // Queue the other person's share as a pending expense in their ledger.
 async function mirrorReimbursementToHousehold(originalTxn,person,reimbAmount,paymentType,ss,se,serviceDays){
   if(currentOwner==null||currentHousehold==null)return;
-  const toOwner=resolveHouseholdOwner(person);
+  const fromOwner=splitOwner(originalTxn);
+  const toOwner=resolveHouseholdOwner(person,fromOwner);
   if(!toOwner)return;
   const shareAmt=Math.abs(reimbAmount);
   if(!(shareAmt>0))return;
@@ -668,7 +689,7 @@ async function mirrorReimbursementToHousehold(originalTxn,person,reimbAmount,pay
   };
   await sb("pending_shared_txns",{method:"POST",headers:{"Prefer":"return=minimal"},body:JSON.stringify({
     household_id:currentHousehold,
-    from_owner:currentOwner,
+    from_owner:fromOwner,
     to_owner:toOwner,
     source_txn_id:originalTxn.id,
     proposed_txn:proposed,

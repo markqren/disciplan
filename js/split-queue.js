@@ -38,7 +38,7 @@ function splitQueueItem(txn,spec,batchId){
 async function findSplitProgress(txn,spec){
   const src=(await sb(`transactions?id=eq.${txn.id}&select=id,transaction_group_id,owner&limit=1`))[0];
   if(!src)return null;
-  const fresh=Object.assign({},txn,{transaction_group_id:src.transaction_group_id||null});
+  const fresh=Object.assign({},txn,{owner:src.owner,transaction_group_id:src.transaction_group_id||null});
   const share=Math.round(txn.amount_usd*(spec.ratio==null?0.5:spec.ratio)*100)/100;
   const desc=`Reimbursed - ${txn.description} - ${spec.person.split(" ")[0]}`;
   const near=a=>Math.abs(Math.abs(parseFloat(a))-share)<0.011;
@@ -104,7 +104,7 @@ async function withSplitLock(fn){
 // whose Splitwise expense failed stays, with the reason, so it can be tried again.
 async function runQueuedSplits(items,opts){
   opts=opts||{};
-  const results=[];let done=0,wake=null;
+  const results=[];let done=0,wake=null,handoff=false;
   const warn=e=>{e.preventDefault();e.returnValue=""};
   if(typeof window!=="undefined"&&window.addEventListener)window.addEventListener("beforeunload",warn);
   try{if(navigator.wakeLock)wake=await navigator.wakeLock.request("screen")}catch(e){}
@@ -114,6 +114,7 @@ async function runQueuedSplits(items,opts){
       const base={description:item.txn.description,person:item.spec.person};
       try{
         const out=await runSplit(item,!!opts.resumed);
+        if(out&&out.handoff)handoff=true;
         if(out&&out.gone)results.push(Object.assign(base,{gone:true,ok:false,error:"This charge is no longer in the ledger"}));
         else if(out)results.push(Object.assign(base,{ok:!out.pushed||!!out.swExpenseId,pushed:out.pushed,expenseId:out.swExpenseId,error:out.swError,already:out.already}));
         if(out&&out.pushed&&!out.swExpenseId)markQueuedSplit(item.id,{error:out.swError||"Splitwise did not create it"});
@@ -130,6 +131,7 @@ async function runQueuedSplits(items,opts){
     if(typeof window!=="undefined"&&window.removeEventListener)window.removeEventListener("beforeunload",warn);
     try{if(wake)await wake.release()}catch(e){}
   }
+  if(handoff)checkPendingSharedTxns();// the shares to approve are in this login's inbox
   return results;
 }
 
@@ -212,7 +214,7 @@ function openBatchSplit(txns,onDone){
   const go=h("button",{class:"btn",style:{background:"rgba(129,178,154,0.2)",color:"var(--g)"},onClick:async()=>{
     busy=true;go.disabled=true;
     const items=can.map(t=>splitQueueItem(
-      {id:t.id,date:t.date,description:t.description,category_id:t.category_id,amount_usd:Math.round(parseFloat(t.amount_usd)*100)/100,
+      {id:t.id,owner:t.owner,date:t.date,description:t.description,category_id:t.category_id,amount_usd:Math.round(parseFloat(t.amount_usd)*100)/100,
         service_start:t.service_start,service_end:t.service_end,transaction_group_id:t.transaction_group_id||null,tags:txnTags(t)},
       {person,ratio:0.5,paymentType:"Splitwise",note:"",credit:"",pushSw:cb.checked},null));
     const results=await withSplitLock(()=>{queueSplits(items);return runQueuedSplits(items,{resumed:true,onProgress:(i,n)=>{go.textContent=`Splitting ${i} of ${n}\u2026 keep this open`}})});
