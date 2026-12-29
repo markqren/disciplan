@@ -414,10 +414,10 @@ function renderEntry(el,opts){
   async function loadEmailImports(){
     emailReview.innerHTML="<div style='text-align:center;padding:20px;color:rgba(255,255,255,0.3)'>Loading...</div>";
     try{
-      const rows=await sb("pending_imports?status=eq.pending&order=email_received_at.desc");
+      const rows=await sb("pending_imports?status=eq.pending&order=email_received_at.desc"+emailInboxQS());
       if(!rows.length){emailReview.innerHTML="<div style='padding:16px;color:rgba(255,255,255,0.3);font-size:12px'>No pending imports</div>";return}
       emailCandidates=rows.map(r=>({
-        _id:r.id,_status:"pending",_isDuplicate:false,_source:r.source,
+        _id:r.id,_owner:emailImportOwner(r),_status:"pending",_isDuplicate:false,_source:r.source,
         _emailSubject:r.email_subject,_emailBodyText:r.email_body_text,
         _parsedData:r.parsed_data||{},_parseErrors:r.parse_errors||[],
         date:r.date,description:r.description||r.ai_description||r.email_subject,

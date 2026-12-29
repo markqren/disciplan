@@ -335,5 +335,27 @@ await test("Refresh links leaves an explicit link alone and never picks a bill p
   assert.equal(await ctx.refreshEmailLinks([kept, bill]), 0);
   assert.equal(kept._linkToTransactionId, 16002); assert.equal(bill._linkToTransactionId, undefined); assert.equal(writes.length, 0);
 });
+
+// Dec 29: Mark approved his Rakuten emails with Shilpa's ledger open, and they were saved to hers.
+console.log("app: which ledger an email is saved to");
+for (const f of ["js/import-engine.js", "js/import-batch.js", "js/import-review.js"]) vm.runInContext(fs.readFileSync(path.join(root, f), "utf8"), ctx, { filename: f });
+vm.runInContext(`let state={txnCount:0};let currentOwner="mark",role="admin",open="shilpa";let householdMembers=[{owner:"mark",display_name:"Mark"},{owner:"shilpa",display_name:"Shilpa"}];
+  function isAdmin(){return role==="admin"}function writeOwner(){return open}function setUser(o,r,v){currentOwner=o;role=r;open=v}`, ctx);
+ctx.document = { getElementById: () => ({ remove() {} }) }; ctx.ensureTagsExist = async () => {};
+await test("the forwarder's ledger wins over the open one, for the row and its cashback record", async () => {
+  const posts = {}; let id = 1; const later = []; ctx.setTimeout = f => { later.push(f); return 0; };
+  ctx.sb = async (q, o) => { if (o?.method !== "POST") return []; const b = [].concat(JSON.parse(o.body)); (posts[q] ||= []).push(...b); return b.map(r => ({ id: id++, ...r })); };
+  const row = (sent_by, type) => { const r = { parsed_data: { type, sent_by } }; return { ...cand({ description: "Rakuten - Chewy", payment_type: type ? "Rakuten" : "Venmo", service_start: ago(28), service_end: ago(28), service_days: 1, daily_cost: -1 }, r.parsed_data), _owner: ctx.emailImportOwner(r), _status: "approved", _id: id, _linkCleared: true }; };
+  const c = [row("mark", "cashback_earned"), row("shilpa", "cashback_earned"), row(undefined)];
+  delete c[2]._parsedData.type; c[2].amount_usd = 5; c[2]._isCashback = false;
+  await ctx.commitEmailImports(c); for (const f of later) await f(); await new Promise(r => setImmediate(r));
+  assert.deepEqual(posts.transactions.map(t => t.owner), ["mark", "shilpa", "mark"]);
+  assert.deepEqual(posts.cashback_redemptions.map(t => t.owner), ["mark", "shilpa"]);
+  assert.equal(ctx.emailOwnerNote(c[0]), "Saves to Mark's ledger"); assert.equal(ctx.emailOwnerNote(c[1]), "");
+});
+await test("an unknown forwarder falls back to the login; a member only gets their own emails", async () => {
+  assert.equal(ctx.emailImportOwner({ parsed_data: { sent_by: "stranger" } }), "mark"); assert.equal(ctx.emailImportOwner({ parsed_data: null }), "mark");
+  assert.equal(ctx.emailInboxQS(), ""); ctx.setUser("shilpa", "member", "shilpa"); assert.match(ctx.emailInboxQS(), /sent_by\.eq\.shilpa/);
+});
 console.error = quiet;
 console.log(`\n${n} checks passed`);

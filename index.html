@@ -338,7 +338,7 @@ async function init(){
   }
   // Check for pending email imports
   try{
-    const pr=await fetch(`${SB_URL}/rest/v1/pending_imports?status=eq.pending&select=id&limit=1`,{headers:authHeaders({Prefer:"count=exact"})});
+    const pr=await fetch(`${SB_URL}/rest/v1/pending_imports?status=eq.pending&select=id&limit=1${emailInboxQS()}`,{headers:authHeaders({Prefer:"count=exact"})});
     if(pr.ok){
       const pc=pr.headers.get("content-range")?.split("/")[1];
       state.pendingEmails=pc?parseInt(pc):0;
