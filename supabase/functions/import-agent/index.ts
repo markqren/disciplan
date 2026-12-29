@@ -487,12 +487,13 @@ async function runAgent(ctx: Ctx, model: string) {
 
   while (turns < MAX_TURNS && !proposed) {
     turns++;
+    // Out of lookups or turns: only propose is offered. (Newer models reject a forced
+    // tool_choice, so the choice is narrowed by the tool list instead.)
     const last = turns === MAX_TURNS || lookups.length >= MAX_LOOKUPS;
     const body: any = {
       model, max_tokens: 1200,
       system: [{ type: "text", text: SYSTEM, cache_control: { type: "ephemeral" } }],
-      tools: TOOLS, messages,
-      tool_choice: last ? { type: "tool", name: "propose" } : { type: "auto" },
+      tools: last ? TOOLS.filter(t => t.name === "propose") : TOOLS, messages,
     };
     const res = await anthropic("messages", body);
     if (!res.ok) throw new Error(`Anthropic ${res.status}: ${(await res.text()).slice(0, 300)}`);
@@ -634,11 +635,12 @@ async function work(db: any, run: any, model: string) {
 
 // Take one queued run. The status filter makes the claim safe when two workers race.
 async function claim(db: any, id?: number) {
-  for (let i = 0; i < 3; i++) {
+  for (let i = 0; i < 6; i++) {
     let target = id;
     if (!target) {
-      const { data } = await db.from("import_agent_runs").select("id").eq("status", "queued").order("id", { ascending: true }).limit(1);
-      target = data?.[0]?.id;
+      // Pick among the oldest few, so workers started together don't all chase the same run.
+      const { data } = await db.from("import_agent_runs").select("id").eq("status", "queued").order("id", { ascending: true }).limit(12);
+      target = data?.length ? data[Math.floor(Math.random() * data.length)].id : undefined;
     }
     if (!target) return null;
     const { data } = await db.from("import_agent_runs").update({ status: "running", started_at: new Date().toISOString() })

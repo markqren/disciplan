@@ -148,14 +148,15 @@ await test(`at most ${agent.MAX_LOOKUPS} lookups: extra ones are refused and the
   await poke();
   const results = requests[1].messages[2].content;
   assert.equal(results.filter(r => r.is_error).length, 2);
-  assert.deepEqual(requests[1].tool_choice, { type: "tool", name: "propose" });
+  assert.deepEqual(requests[1].tools.map(t => t.name), ["propose"]);
+  assert.equal(requests[1].tool_choice, undefined, "no forced tool choice: newer models reject it");
   assert.equal(run.lookups.length, agent.MAX_LOOKUPS);
 });
 await test("a model that keeps talking is made to propose, and one that never does is an error, not a guess", async () => {
   const run = queue(157);
   script = Array.from({ length: 5 }, () => ({ content: [{ type: "text", text: "thinking" }], stop_reason: "end_turn", usage: {} }));
   await poke();
-  assert.deepEqual(requests[4].tool_choice, { type: "tool", name: "propose" });
+  assert.deepEqual(requests[4].tools.map(t => t.name), ["propose"]);
   assert.equal(run.status, "error");
   assert.equal(db.pending_imports[0].description, "Rakuten - AliExpress", "the waiting row is left as it was");
 });
@@ -259,12 +260,12 @@ await test("a poke with nothing queued does nothing and costs nothing", async ()
   assert.equal((await poke({ run_id: 99 })).status, "nothing_queued");
   assert.equal(requests.length, 0);
 });
-await test("each poke takes one run, oldest first, and a run is never taken twice", async () => {
-  const a = queue(157), b = queue(157);
-  script = [reply(propose({})), reply(propose({}))];
-  const outs = await Promise.all([poke(), poke(), poke()]);
-  assert.deepEqual(outs.map(o => o.status).sort(), ["done", "done", "nothing_queued"]);
-  assert.deepEqual([a.status, b.status], ["done", "done"]); assert.equal(requests.length, 2);
+await test("workers started together each take a different run, and a run is never taken twice", async () => {
+  const runs = Array.from({ length: 10 }, () => queue(157));
+  script = runs.map(() => reply(propose({})));
+  const outs = await Promise.all(Array.from({ length: 12 }, () => poke()));
+  assert.deepEqual(outs.map(o => o.status).sort(), [...Array(10).fill("done"), "nothing_queued", "nothing_queued"]);
+  assert.ok(runs.every(r => r.status === "done")); assert.equal(requests.length, 10);
 });
 await test("a failed model call is recorded as an error and the waiting row is untouched", async () => {
   const run = queue(157); modelDown = true;
