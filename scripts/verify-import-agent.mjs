@@ -222,7 +222,12 @@ await test("replay scores against what was saved, sees only the ledger of the ti
   assert.deepEqual(db.pending_imports[0], before);
   assert.deepEqual(run.expected.parents_available, [17279]);
   assert.deepEqual(run.score, { category: true, description: "exact", tags: true, link: "correct", period: true,
-    baseline: { category: false, description: "different", link: "wrong" } });
+    baseline: { category: null, description: "different", link: "wrong" } });
+  db.pending_imports[0].source = "venmo"; db.pending_imports[0].final_category_id = "income";
+  const again = queue(157, "replay"); script = [reply(propose({ link_transaction_id: 17279 }))];
+  await poke();
+  assert.equal(again.expected.category, "other", "the ledger row's category is the truth, not the one saved at review");
+  assert.deepEqual([again.score.category, again.score.baseline.category], [true, false]);
 });
 await test("when the purchase was imported after the email, the right answer is no link", async () => {
   committed(); db.transactions[0].created_at = "2026-12-29T01:00:00Z";

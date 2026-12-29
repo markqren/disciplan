@@ -54,7 +54,7 @@ HOW TO DECIDE
 - is_subscription: true only for a recurring charge.
 
 LOOKUPS
-The context usually has what you need. Use a lookup only when a specific fact would change your proposal, such as a purchase that is not in the listed rows. You have at most ${MAX_LOOKUPS} lookups, and you may ask for several in one turn. Then call propose exactly once.
+The context usually has what you need. Use a lookup only when a specific fact would change your proposal, such as a purchase that is not in the listed rows. You have at most ${MAX_LOOKUPS} lookups, and you may ask for several in one turn. Then call propose exactly once. Write nothing outside tool calls.
 
 CONFIDENCE AND QUESTIONS
 - high: the note or the member's history settles every field.
@@ -554,7 +554,7 @@ export function scoreProposal(p: Proposal, exp: any) {
     link: found ? link : null,
     period: found && exp.service_start ? p.service_start === exp.service_start && p.service_end === exp.service_end : null,
     baseline: {
-      category: exp.baseline?.category === exp.category,
+      category: exp.baseline?.category == null ? null : exp.baseline.category === exp.category,
       description: descMatch(exp.baseline?.description, exp.description),
       link: found && exp.baseline?.has_link_data ? baseLink : null,
     },
@@ -565,16 +565,18 @@ export function scoreProposal(p: Proposal, exp: any) {
 async function loadExpected(db: any, row: any) {
   const exp: any = {
     category: row.final_category_id, description: row.final_description, tags: [], parents: [], parents_available: [], txn_id: null,
-    baseline: { category: row.ai_category, description: row.ai_description, link: row.parsed_data?.proposed_link?.id ?? null, has_link_data: !!row.parsed_data?.proposed_link },
+    // The old Rakuten flow set the category when it linked at save time, so its proposal has no category to compare.
+    baseline: { category: row.source === "rakuten" ? null : row.ai_category, description: row.ai_description, link: row.parsed_data?.proposed_link?.id ?? null, has_link_data: !!row.parsed_data?.proposed_link },
   };
   if (!row.committed_at) return exp;
   const t = Date.parse(row.committed_at);
-  const { data } = await db.from("transactions").select("id,description,tags,service_start,service_end,transaction_group_id,amount_usd,created_at")
+  const { data } = await db.from("transactions").select("id,description,category_id,tags,service_start,service_end,transaction_group_id,amount_usd,created_at")
     .eq("household_id", HOUSEHOLD_ID).eq("description", row.final_description)
     .gte("created_at", new Date(t - 10 * 60_000).toISOString()).lte("created_at", new Date(t + 10 * 60_000).toISOString()).limit(5);
   const txn = (data || []).find((x: any) => row.amount_usd == null || Math.abs(Number(x.amount_usd) - Number(row.amount_usd)) < 0.005) || (data || [])[0];
   if (!txn) return exp;
-  exp.txn_id = txn.id; exp.tags = txn.tags || []; exp.service_start = txn.service_start; exp.service_end = txn.service_end;
+  // The ledger row is the truth: its category can differ from the one saved at review (a linked credit takes its purchase's).
+  exp.txn_id = txn.id; exp.category = txn.category_id || exp.category; exp.tags = txn.tags || []; exp.service_start = txn.service_start; exp.service_end = txn.service_end;
   if (txn.transaction_group_id) {
     const asOf = row.email_received_at || row.created_at;
     const { data: group } = await db.from("transactions").select("id,amount_usd,created_at").eq("transaction_group_id", txn.transaction_group_id).neq("id", txn.id).limit(20);
