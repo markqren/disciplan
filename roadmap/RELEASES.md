@@ -9,9 +9,9 @@
 
 ## 🚀 Releases
 
-### v3.6 — Dec 16, 2026
+### v3.7 — Dec 28, 2026
 
-#### Unreleased
+#### v3.7.0
 <sub>Forwarded emails follow your note</sub>
 
 ##### Features
@@ -26,6 +26,9 @@
 - **Naming a card no longer links to its bill payment** — "on Chase Sapphire" in a note sent a $1.24 AliExpress credit to a $449.66 card payment. Account names are now ignored when looking for the merchant, and credits never link to bill payments or transfers. (~8,000 tokens)
 - **Import inbox only takes mail from the household** — The inbox address is in a public repo and accepted email from anyone. It now takes mail only from members' sign-in addresses plus extra addresses listed in the `import_senders` preference; anything else is ignored before any AI call. Forging a sender is still possible until Postmark's webhook URL carries the secret and `INBOUND_EMAIL_REQUIRE_SECRET` is set to `true`. Each import records who sent it. (~12,000 tokens)
 - **One row per Rakuten order** — Forwarding the same order again updates the row waiting for review, and a "confirmed" email for a credit already in the ledger is skipped. Order numbers with letters are read whole, Rakuten's pre-tax totals match the taxed charge, and the store name no longer includes the rest of the note. (~12,000 tokens)
+- **Schwab Investor Checking in the bank feed** — The app knows the Schwab checking layout, so Schwab rows from a bank sync review and save like the other banks. (~6,000 tokens)
+
+### v3.6 — Dec 16, 2026
 
 #### v3.6.0
 <sub>Sign in with Google, reset a forgotten password, change your password</sub>
