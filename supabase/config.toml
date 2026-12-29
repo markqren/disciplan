@@ -11,3 +11,7 @@ verify_jwt = false
 # call it without one). With nothing queued it does nothing.
 [functions.import-agent]
 verify_jwt = false
+
+# Checks the signed-in user itself (like splitwise-sync), so the CORS preflight can pass.
+[functions.splitwise-share]
+verify_jwt = false

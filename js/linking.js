@@ -696,6 +696,18 @@ async function linkAcceptedSharedToSource(sourceTxnId,newTxn){
 // Approve a pending household share: claim it (so the inbox and an import can't
 // both add it), insert it into my ledger, and join it to the source's group.
 // Returns the new transaction id, or null if it was already resolved.
+// Put a share that never reached Splitwise there, with its sender as the payer (FEA-137).
+// Safe to repeat: the function finds an expense it already created.
+async function pushShareToSplitwise(r){
+  if(r.sw_expense_id)return r.sw_expense_id;
+  const token=(typeof currentSession!=="undefined"&&currentSession?.access_token)||SB_KEY;
+  const res=await fetch(`${SB_URL}/functions/v1/splitwise-share`,{method:"POST",
+    headers:{"Authorization":`Bearer ${token}`,"apikey":SB_KEY,"Content-Type":"application/json"},body:JSON.stringify({share_id:r.id})});
+  const out=await res.json().catch(()=>({}));
+  if(!res.ok||!out.expense_id)throw new Error(out.error||`Splitwise: ${res.status}`);
+  r.sw_expense_id=out.expense_id;
+  return out.expense_id;
+}
 async function approveSharedTxn(r){
   const claimed=await sb(`pending_shared_txns?id=eq.${r.id}&status=eq.pending`,{method:"PATCH",headers:{"Prefer":"return=representation"},body:JSON.stringify({status:"approved",resolved_at:new Date().toISOString()})});
   if(!claimed||!claimed.length)return null;
@@ -733,7 +745,7 @@ async function checkPendingSharedTxns(){
 
 function showSharedTxnApprovalModal(rows){
   const existing=document.querySelector(".modal-bg");if(existing)existing.remove();
-  const bg=h("div",{class:"modal-bg",onClick:e=>{if(e.target===bg)bg.remove()}});
+  const bg=h("div",{class:"modal-bg",onClick:e=>{if(e.target===bg&&!running)bg.remove()}});
   const modal=h("div",{class:"modal",style:{maxWidth:"560px"}});
   const hdr=h("div",{style:{display:"flex",justifyContent:"space-between",alignItems:"flex-start",marginBottom:"16px"}});
   const hdrText=h("div",{});
@@ -743,7 +755,45 @@ function showSharedTxnApprovalModal(rows){
   hdr.append(h("button",{style:{background:"rgba(255,255,255,0.06)",border:"none",borderRadius:"8px",width:"32px",height:"32px",cursor:"pointer",color:"rgba(255,255,255,0.5)",fontSize:"16px"},onClick:()=>bg.remove()},"\u2715"));
   modal.append(hdr);
   const list=h("div",{});
-  modal.append(list);
+  const bulk=h("div",{});
+  modal.append(bulk,list);
+  // Shares whose sender never got them onto Splitwise: add them on approval.
+  const pushCb=h("input",{type:"checkbox",style:{width:"auto",margin:"0"}});pushCb.checked=true;
+  const needsPush=r=>!r.sw_expense_id&&(r.proposed_txn||{}).payment_type==="Splitwise";
+  let running=false;
+  async function approveOne(r){
+    if(pushCb.checked&&needsPush(r))await pushShareToSplitwise(r);
+    await approveSharedTxn(r);
+    r.status="approved";
+  }
+  function renderBulk(pend){
+    bulk.innerHTML="";
+    const missing=pend.filter(needsPush);
+    if(pend.length<2&&!missing.length)return;
+    const total=pend.reduce((a,r)=>a+(parseFloat((r.proposed_txn||{}).amount_usd)||0),0);
+    const box=h("div",{style:{background:"rgba(129,178,154,0.08)",borderRadius:"8px",padding:"12px 14px",marginBottom:"12px"}});
+    if(missing.length){
+      const who=[...new Set(missing.map(r=>memberName(r.from_owner)))].join(" and ");
+      box.append(h("label",{style:{display:"flex",alignItems:"flex-start",gap:"8px",fontSize:"12px",color:"rgba(255,255,255,0.8)",cursor:"pointer",marginBottom:"10px"}},pushCb,
+        h("span",{},`${missing.length} ${missing.length>1?"are":"is"} not on Splitwise yet. Add ${missing.length>1?"them":"it"} when approved, as paid by ${who}.`)));
+    }
+    const msg=h("div",{style:{color:"var(--r)",fontSize:"11px",marginTop:"6px"}});
+    const all=h("button",{class:"btn",style:{background:"rgba(129,178,154,0.2)",color:"var(--g)"},onClick:async()=>{
+      if(running)return;running=true;all.disabled=true;
+      let wake=null;try{if(navigator.wakeLock)wake=await navigator.wakeLock.request("screen")}catch(e){}
+      const fails=[];
+      for(let i=0;i<pend.length;i++){
+        all.textContent=`Approving ${i+1} of ${pend.length}\u2026 keep this open`;
+        try{await approveOne(pend[i])}catch(e){fails.push(e.message);pend[i]._err=e.message}
+      }
+      try{if(wake)await wake.release()}catch(e){}
+      running=false;
+      document.getElementById("dbStatus").textContent=`\u25CF ${state.txnCount.toLocaleString()} txns`;
+      renderRows();
+      if(fails.length)alert(`${pend.length-fails.length} approved. ${fails.length} failed and are still here to try again.`);
+    }},`Approve all ${pend.length} \u00b7 ${fmtF(total)}`);
+    box.append(all,msg);bulk.append(box);
+  }
 
   function memberName(owner){const m=(householdMembers||[]).find(x=>x.owner===owner);return m?m.display_name:owner}
 
@@ -751,6 +801,7 @@ function showSharedTxnApprovalModal(rows){
     list.innerHTML="";
     const pend=rows.filter(r=>r.status==="pending");
     if(!pend.length){bg.remove();const b=document.getElementById("sharedTxnBanner");if(b)b.remove();return}
+    renderBulk(pend);
     pend.forEach(r=>{
       const p=r.proposed_txn||{};
       const row=h("div",{style:{background:"rgba(255,255,255,0.04)",borderRadius:"8px",padding:"12px 14px",marginBottom:"8px"}});
@@ -758,14 +809,14 @@ function showSharedTxnApprovalModal(rows){
       top.append(h("span",{style:{color:"rgba(255,255,255,0.85)",fontSize:"13px"}},p.description||"(no description)"));
       top.append(h("span",{style:{fontFamily:"var(--mono)",color:"var(--r)",fontSize:"13px"}},fmtF(p.amount_usd||0)));
       const meta=h("div",{style:{fontSize:"11px",color:"rgba(255,255,255,0.35)",marginBottom:"8px"}},
-        `${fmtD(p.date)} \u00B7 ${p.category_id||""} \u00B7 ${p.payment_type||""} \u00B7 from ${memberName(r.from_owner)}`);
+        `${fmtD(p.date)} \u00B7 ${p.category_id||""} \u00B7 ${p.payment_type||""} \u00B7 from ${memberName(r.from_owner)}${needsPush(r)?" \u00B7 not on Splitwise":""}`);
       const btns=h("div",{style:{display:"flex",gap:"8px"}});
-      const err=h("div",{style:{color:"var(--r)",fontSize:"11px",minHeight:"14px",marginTop:"6px"}});
+      const err=h("div",{style:{color:"var(--r)",fontSize:"11px",minHeight:"14px",marginTop:"6px"}},r._err||"");
       const approve=h("button",{class:"btn",style:{background:"rgba(129,178,154,0.2)",color:"var(--g)",padding:"8px 16px",width:"auto"},onClick:async()=>{
+        if(running)return;
         approve.disabled=true;approve.textContent="Adding...";
         try{
-          await approveSharedTxn(r);
-          r.status="approved";
+          await approveOne(r);
           document.getElementById("dbStatus").textContent=`\u25CF ${state.txnCount.toLocaleString()} txns`;
           renderRows();
         }catch(e){err.textContent="Failed: "+e.message;approve.disabled=false;approve.textContent="Approve"}
