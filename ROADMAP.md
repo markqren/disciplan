@@ -10,6 +10,13 @@
 
 ### v3.7 — Dec 28, 2026
 
+#### v3.7.2
+<sub>Approve shares in one tap, even ones that never reached Splitwise</sub>
+
+##### Features
+- **Add a missing share to Splitwise for the person who paid (FEA-137)** — When a share someone sent you isn't on Splitwise, approving it can add the expense from your own connection with them as the payer, in the trip's group. It is marked imported for both of you, so neither sync brings it in again, and a retry finds the first one. New `splitwise-share` function; it reads everything from the saved share. (~30,000 tokens)
+- **Approve all shared transactions** — One button with a running count; anything that fails stays in the list with the reason. (~4,000 tokens)
+
 #### v3.7.1
 <sub>Splits survive an interrupted import</sub>
 
@@ -1143,12 +1150,13 @@
 ---
 
 <details>
-<summary><strong>✅ Completed</strong> (184 items)</summary>
+<summary><strong>✅ Completed</strong> (185 items)</summary>
 
 
 
 | ID | Item | Type | Completed |
 |----|------|------|-----------|
+| FEA-137 | **Receiver can push a share to Splitwise** — `splitwise-share` creates the expense from the owing member's connection with `users[0]` = payer, dedupes by a `Disciplan #<txn>` note, and writes the payer's `splitwise_expenses` row. Shared-transactions modal gains Approve all. Tests: `scripts/verify-splitwise-share.mjs`. | Feature → Done | Dec 29 |
 | FEA-136 | **Resumable import splits** — `js/split-queue.js` stores each split in localStorage before it runs and drops it when the reimbursement, the member share and the Splitwise expense all exist; a banner finishes leftovers after a reload. Bank feed rows are marked imported before the splits. Ledger select mode gains Split. `scripts/verify-split-queue.mjs` cuts the save at every request. | Feature → Done | Dec 28 |
 | FEA-134 | **Forwarding notes with explicit links and fields** — `inbound-email` reads transaction ids and `Store/Link/Amount/Tag(s)/Category` fields from the note; a named id is stored as `proposed_link.source='explicit'` and nothing automatic replaces it (webhook, `loadEmailImports`, `refreshEmailLinks`). Account names and account movements are left out of merchant matching; repeat Rakuten orders settle on `parsed_data.order_id`. Tests: `scripts/verify-email-import.mjs`. | Feature → Done | Dec 28 |
 | FEA-133 | **Google sign-in + forgot/change password** — "Continue with Google" (`signInWithOAuth`) attaches to the existing user by matching email (signups stay disabled; Google app in Testing with Mark + Shilpa as test users). "Forgot password?" (`resetPasswordForEmail`) emails a link that opens a set-new-password form (`AUTH_REDIRECT` in `js/config.js` reads the redirect hash before supabase-js consumes it); Settings Account card has Change password. Auth email goes through Postmark SMTP (server `disciplan`, sender mark@disciplan.dev). Auth startup waits for DOMContentLoaded; auth `site_url` fixed from localhost. | Feature → Done | Dec 16 |

@@ -11,6 +11,13 @@
 
 ### v3.7 — Dec 28, 2026
 
+#### v3.7.2
+<sub>Approve shares in one tap, even ones that never reached Splitwise</sub>
+
+##### Features
+- **Add a missing share to Splitwise for the person who paid (FEA-137)** — When a share someone sent you isn't on Splitwise, approving it can add the expense from your own connection with them as the payer, in the trip's group. It is marked imported for both of you, so neither sync brings it in again, and a retry finds the first one. New `splitwise-share` function; it reads everything from the saved share. (~30,000 tokens)
+- **Approve all shared transactions** — One button with a running count; anything that fails stays in the list with the reason. (~4,000 tokens)
+
 #### v3.7.1
 <sub>Splits survive an interrupted import</sub>
 
