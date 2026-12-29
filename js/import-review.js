@@ -96,6 +96,7 @@ async function undoImportBatchTxns(batchId){
     try{await sb(`cashback_redemptions?transaction_id=in.(${ids.join(",")})`,{method:"DELETE"});}catch(e){}
   }
   await sb(`transactions?import_batch=eq.${encodeURIComponent(batchId)}`,{method:"DELETE"});
+  dropQueuedSplits(x=>x.batchId===batchId);
 }
 
 function scheduleReviewRerender(container,candidates){
@@ -175,8 +176,16 @@ async function saveImportApproved(container,candidates,btn){
     if(!swProceed){candidates._saving=false;setBtn(false,"Save Approved");return}
     setBtn(true,"Saving...");
     try{
-      const summary=await commitImport(candidates,candidates._bankFeed?{batchPrefix:"bankfeed"}:undefined);
-      if(candidates._bankFeed)await bankFeedAfterSave(candidates,summary);
+      const bf=candidates._bankFeed;
+      // Bank rows are marked as soon as the charges are in, before the slow splits, so an
+      // interrupted save can't leave them waiting to be imported a second time.
+      let early=[];
+      const summary=await commitImport(candidates,{
+        batchPrefix:bf?"bankfeed":undefined,
+        onInserted:bf?async s=>{early=await bankFeedAfterSave(candidates,s)||[]}:null,
+        onProgress:(i,n)=>setBtn(true,`Splitting ${i} of ${n}\u2026 keep this open`)
+      });
+      if(bf)summary.feedIds=[...early,...(await bankFeedAfterSave(candidates,summary)||[])];
       renderReviewTable(container,candidates);
       showUndo(`\u2713 Imported ${summary.count} transactions`,async()=>{
         await undoImportBatchTxns(summary.batchId);
@@ -903,16 +912,18 @@ function showSplitwiseImportResult(summary){
   return new Promise(resolve=>{
     const bg=h("div",{class:"modal-bg",onClick:e=>{if(e.target===bg){bg.remove();resolve()}}});
     const modal=h("div",{class:"modal",style:{maxWidth:"540px"}});
-    const ok=results.filter(r=>r.ok);
+    const ok=results.filter(r=>r.ok&&!r.already&&r.expenseId);
     const fail=results.filter(r=>!r.ok);
     modal.append(h("h3",{style:{margin:"0 0 6px"}},"Splitwise"));
     modal.append(h("div",{style:{fontSize:"12px",color:"rgba(255,255,255,0.5)",marginBottom:"14px"}},
       fail.length?`${ok.length} created on Splitwise \u00b7 ${fail.length} failed`:`${ok.length} expense${ok.length===1?"":"s"} created on Splitwise`));
+    if(fail.some(r=>!r.gone))modal.append(h("div",{style:{fontSize:"12px",color:"var(--y)",marginBottom:"14px"}},
+      "Failed splits are kept. Tap the yellow bar at the top of the page to try them again."));
     results.forEach(r=>{
       const row=h("div",{style:{background:"rgba(255,255,255,0.04)",borderRadius:"8px",padding:"10px 12px",marginBottom:"8px"}});
       const top=h("div",{style:{display:"flex",justifyContent:"space-between",gap:"12px"}});
       top.append(h("span",{style:{color:"#fff",fontSize:"13px"}},r.description||"Expense"));
-      top.append(h("span",{style:{color:r.ok?"var(--g)":"var(--r)",fontSize:"12px",whiteSpace:"nowrap"}},r.ok?"Created":"Failed"));
+      top.append(h("span",{style:{color:r.ok?"var(--g)":"var(--r)",fontSize:"12px",whiteSpace:"nowrap"}},!r.ok?"Failed":r.already?"Already done":r.expenseId?"Created":"Split saved"));
       row.append(top);
       row.append(h("div",{style:{fontSize:"11px",color:"rgba(255,255,255,0.45)",marginTop:"4px"}},
         r.ok?`Split with ${r.person||"friend"}${r.expenseId?" \u00b7 #"+r.expenseId:""}`:(r.error||"Splitwise did not create this expense")));
@@ -1030,6 +1041,20 @@ async function commitImport(candidates,opts){
   const inserted=await sb("transactions",{method:"POST",headers:{"Prefer":"return=representation"},body:JSON.stringify(rows)});
   state.txnCount+=rows.length;
   document.getElementById("dbStatus").textContent=`\u25CF ${state.txnCount.toLocaleString()} txns`;
+  // The charges are saved: write down every split still to do before anything else can
+  // fail or the page can close, and mark the rows so a retry can't insert them twice.
+  const splitItems=[];
+  valid.forEach((c,i)=>{
+    const spec=c._reimburse||(c._splitRent&&{person:c._splitRent.person||"Shilpa",ratio:c._splitRent.ratio||0.5,paymentType:"Splitwise",note:"",credit:"",pushSw:!!c._splitRent.push});
+    if(!spec||!spec.person||!inserted[i]?.id)return;
+    splitItems.push(splitQueueItem({id:inserted[i].id,date:c.date,description:c.description,category_id:c.category_id,amount_usd:Math.round(c.amount_usd*100)/100,service_start:c.service_start,service_end:c.service_end,transaction_group_id:inserted[i].transaction_group_id||null,tags:parseTags((c.tag||"").toLowerCase())},spec,batchId));
+  });
+  queueSplits(splitItems);
+  valid.forEach(c=>c._status="committed");
+  if(opts.onInserted){
+    try{await opts.onInserted({imported:valid,inserted:inserted.slice(0,valid.length)})}
+    catch(e){console.error("After-insert step failed:",e)}
+  }
   // Link CC payment Side A ↔ Side B pairs
   for(const pair of ccLinkPairs){
     const sideA=inserted[pair.sideAIdx];
@@ -1076,8 +1101,6 @@ async function commitImport(candidates,opts){
   // Group each Bilt rent charge with its same-month card-payoff pair, matching the
   // manual grouping used in prior months (Rent + Bill Paid: Bilt + Bilt Card Payment),
   // then create the confirmed reimbursement split (+ Splitwise push) into that group.
-  let splitCount=0;
-  const swResults=[];
   for(const rent of valid.filter(c=>c._isRent)){
     const rentIns=inserted[valid.indexOf(rent)];
     if(!rentIns?.id)continue;
@@ -1086,35 +1109,14 @@ async function commitImport(candidates,opts){
       const payIns=inserted[valid.indexOf(pay)];
       if(payIns?.id){const g=await linkToGroup(payIns,{id:rentIns.id,transaction_group_id:rentIns.transaction_group_id||null});rentIns.transaction_group_id=g}
     }
-    if(rent._splitRent&&!rent._reimburse){
-      try{
-        const rentTxn={id:rentIns.id,date:rent.date,description:rent.description,category_id:rent.category_id,amount_usd:Math.round(rent.amount_usd*100)/100,service_start:rent.service_start,service_end:rent.service_end,transaction_group_id:rentIns.transaction_group_id||null,tags:parseTags((rent.tag||"").toLowerCase())};
-        const out=await createRentSplit(rentTxn,rent._splitRent,batchId);
-        splitCount++;
-        if(out&&out.pushed){
-          swResults.push({description:rent.description,person:rent._splitRent.person,ok:!!out.swExpenseId,expenseId:out.swExpenseId,error:out.swError});
-        }
-      }catch(e){console.error("Rent split failed:",e)}
-    }
   }
-  for(let i=0;i<valid.length;i++){
-    const c=valid[i];
-    if(!c._reimburse)continue;
-    const ins=inserted[i];if(!ins?.id)continue;
-    try{
-      const txn={id:ins.id,date:c.date,description:c.description,category_id:c.category_id,amount_usd:Math.round(c.amount_usd*100)/100,service_start:c.service_start,service_end:c.service_end,transaction_group_id:ins.transaction_group_id||null,tags:parseTags((c.tag||"").toLowerCase())};
-      const out=await applyStagedReimbursement(txn,c._reimburse,batchId);
-      splitCount++;
-      if(out&&out.pushed){
-        swResults.push({description:c.description,person:c._reimburse.person,ok:!!out.swExpenseId,expenseId:out.swExpenseId,error:out.swError});
-      }
-    }catch(e){
-      console.error("Import reimbursement failed:",e);
-      if(c._reimburse.swPayload||c._reimburse.pushSw){
-        swResults.push({description:c.description,person:c._reimburse.person,ok:false,error:(e&&e.message)||String(e)});
-      }
-    }
-  }
+  // Splits run last, from the queue. The steps above may have grouped a charge since.
+  splitItems.forEach(it=>{const ins=inserted.find(x=>String(x.id)===it.id);if(ins)it.txn.transaction_group_id=ins.transaction_group_id||null});
+  const ran=splitItems.length?await withSplitLock(()=>runQueuedSplits(splitItems,{onProgress:opts.onProgress})):[];
+  const splitResults=ran||[];
+  const splitCount=splitResults.filter(r=>!r.failed).length;
+  const swResults=splitResults.filter(r=>r.pushed||r.failed);
+  if(typeof checkUnfinishedSplits==="function")checkUnfinishedSplits();
   // Auto-link Astound internet charges to an existing Connectivity Reimbursement Fund in the same month.
   // Home internet moved from AT&T to Astound in Nov 2026. AT&T rows are the mobile bill.
   const internetCharges=valid.filter(c=>/astound/i.test((c.description||"")+" "+(c._rawDescription||""))&&c.category_id==="utilities"&&c.amount_usd>0&&c.service_start&&c.service_end);
@@ -1138,7 +1140,6 @@ async function commitImport(candidates,opts){
     }catch(e){console.error("Astound connectivity auto-link:",e)}
   }
   await commitElectedCashback(valid,inserted);
-  valid.forEach(c=>c._status="committed");
   // A newly imported purchase may be the parent of cashback that arrived first.
   if(valid.some(c=>c.amount_usd>0))setTimeout(()=>scanForReimbursementLinks().catch(e=>console.error("Post-import link scan:",e)),1500);
   const checklistCandidate=valid.find(c=>c._monthlyChecklistTask&&c._monthlyChecklistOwner);

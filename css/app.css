@@ -269,7 +269,9 @@ body{overflow-x:hidden;max-width:100vw}
   .is-tbl col.is-mo{display:none}
   .mob-nav{display:flex}
   .fab-add{display:block}
-  .batch-bar{bottom:calc(72px + var(--safe-b))}
+  .batch-bar{bottom:calc(72px + var(--safe-b));left:12px;right:12px;transform:none;flex-wrap:wrap;justify-content:center;gap:6px;padding:10px}
+  .batch-bar .bb-count{width:100%;text-align:center}
+  .batch-bar .bb-btn{padding:6px 10px}
   .undo-toast{bottom:calc(72px + var(--safe-b))}
   .g5{grid-template-columns:repeat(2,1fr)}
 }

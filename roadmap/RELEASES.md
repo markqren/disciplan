@@ -11,6 +11,16 @@
 
 ### v3.7 — Dec 28, 2026
 
+#### Unreleased
+<sub>Splits survive an interrupted import</sub>
+
+##### Fixes
+- **An interrupted import no longer loses splits (FEA-136)** — Splits are created one by one after the charges are saved, about 3 seconds each. When the page closed or the phone slept partway, the rest were dropped with no message (Dec 25: 3 of the splits in a 56-row import reached Splitwise). Every split is now written down before the first one runs, and a bar at the top offers to finish whatever is left without repeating what was done. Failed Splitwise pushes are kept for a retry too. (~45,000 tokens)
+- **Saved bank rows can't come back as new** — Bank feed rows are marked imported right after the charges are saved, before the splits. The save button counts splits as it goes and the screen stays awake. (~5,000 tokens)
+
+##### Features
+- **Split several saved charges at once** — In the ledger's select mode, Split halves every selected charge with the other member and creates the Splitwise expenses. Rows already split are skipped. The action bar wraps on phones. (~8,000 tokens)
+
 #### v3.7.0
 <sub>Forwarded emails follow your note</sub>
 

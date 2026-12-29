@@ -78,6 +78,7 @@
 <script src="js/bank-feed.js"></script>
 <script src="js/linking.js"></script>
 <script src="js/reimburse-form.js"></script>
+<script src="js/split-queue.js"></script>
 <script src="js/income-stmt.js"></script>
 <script src="js/portfolio.js"></script>
 <script src="js/ledger.js"></script>
@@ -358,6 +359,8 @@ async function init(){
   scanForReimbursementLinks().catch(e=>console.error("Link scan error:",e));
   // Surface pending cross-person shared transactions for approval
   checkPendingSharedTxns().catch(e=>console.error("Shared txn check error:",e));
+  // Splits an interrupted import left behind (FEA-136)
+  checkUnfinishedSplits().catch(e=>console.error("Split queue check error:",e));
   // Refresh button handler
   document.getElementById("refreshBtn").addEventListener("click",function(){
     this.classList.add("spinning");

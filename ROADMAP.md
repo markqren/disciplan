@@ -1,6 +1,6 @@
 # Disciplan — Roadmap & Feedback Tracker
 
-**Last updated:** Dec 28, 2026 | [disciplan.netlify.app](https://disciplan.netlify.app) | Stack: index.html + js/*.js modules + Chart.js + Supabase
+**Last updated:** Dec 29, 2026 | [disciplan.netlify.app](https://disciplan.netlify.app) | Stack: index.html + js/*.js modules + Chart.js + Supabase
 
 ---
 
@@ -9,6 +9,16 @@
 ## 🚀 Releases
 
 ### v3.7 — Dec 28, 2026
+
+#### Unreleased
+<sub>Splits survive an interrupted import</sub>
+
+##### Fixes
+- **An interrupted import no longer loses splits (FEA-136)** — Splits are created one by one after the charges are saved, about 3 seconds each. When the page closed or the phone slept partway, the rest were dropped with no message (Dec 25: 3 of the splits in a 56-row import reached Splitwise). Every split is now written down before the first one runs, and a bar at the top offers to finish whatever is left without repeating what was done. Failed Splitwise pushes are kept for a retry too. (~45,000 tokens)
+- **Saved bank rows can't come back as new** — Bank feed rows are marked imported right after the charges are saved, before the splits. The save button counts splits as it goes and the screen stays awake. (~5,000 tokens)
+
+##### Features
+- **Split several saved charges at once** — In the ledger's select mode, Split halves every selected charge with the other member and creates the Splitwise expenses. Rows already split are skipped. The action bar wraps on phones. (~8,000 tokens)
 
 #### v3.7.0
 <sub>Forwarded emails follow your note</sub>
@@ -1133,12 +1143,13 @@
 ---
 
 <details>
-<summary><strong>✅ Completed</strong> (183 items)</summary>
+<summary><strong>✅ Completed</strong> (184 items)</summary>
 
 
 
 | ID | Item | Type | Completed |
 |----|------|------|-----------|
+| FEA-136 | **Resumable import splits** — `js/split-queue.js` stores each split in localStorage before it runs and drops it when the reimbursement, the member share and the Splitwise expense all exist; a banner finishes leftovers after a reload. Bank feed rows are marked imported before the splits. Ledger select mode gains Split. `scripts/verify-split-queue.mjs` cuts the save at every request. | Feature → Done | Dec 28 |
 | FEA-134 | **Forwarding notes with explicit links and fields** — `inbound-email` reads transaction ids and `Store/Link/Amount/Tag(s)/Category` fields from the note; a named id is stored as `proposed_link.source='explicit'` and nothing automatic replaces it (webhook, `loadEmailImports`, `refreshEmailLinks`). Account names and account movements are left out of merchant matching; repeat Rakuten orders settle on `parsed_data.order_id`. Tests: `scripts/verify-email-import.mjs`. | Feature → Done | Dec 28 |
 | FEA-133 | **Google sign-in + forgot/change password** — "Continue with Google" (`signInWithOAuth`) attaches to the existing user by matching email (signups stay disabled; Google app in Testing with Mark + Shilpa as test users). "Forgot password?" (`resetPasswordForEmail`) emails a link that opens a set-new-password form (`AUTH_REDIRECT` in `js/config.js` reads the redirect hash before supabase-js consumes it); Settings Account card has Change password. Auth email goes through Postmark SMTP (server `disciplan`, sender mark@disciplan.dev). Auth startup waits for DOMContentLoaded; auth `site_url` fixed from localhost. | Feature → Done | Dec 16 |
 | FEA-132 | **Bank feed corrections from later emails** — Bank-feed emails apply in arrival order (latest wins). Waiting rows take the newer copy; a resend without `hints` keeps them. Changed date/authorized_date/amount on imported/covered rows, and ids in `accounts[].removed`, open `bank_feed_corrections` (one open per feed row) that the owner applies, deletes or ignores in Bank feed via `bank_feed_correction_resolve`; reverting supersedes, ignored stays closed. Apply needs the ledger amount to match the old bank amount and shifts date/service period. Reply email reports corrections and removals; Shilpa's instructions updated. | Feature → Done | Dec 13 |
