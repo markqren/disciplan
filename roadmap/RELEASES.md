@@ -11,7 +11,7 @@
 
 ### v3.7 — Dec 28, 2026
 
-#### Unreleased
+#### v3.7.3
 <sub>Utilities cover what they cover, not always a month</sub>
 
 ##### Fixes
