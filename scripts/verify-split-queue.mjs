@@ -116,4 +116,25 @@ await test("a deleted charge is dropped from the queue; undo and other members' 
   const r = await w.run(() => c.runQueuedSplits([gone], { resumed: true })); assert.equal(r[0].gone, true); assert.equal(c.mySplitQueue().length, 2);
   await w.run(() => c.undoImportBatchTxns(gone.batchId)); assert.equal(c.mySplitQueue().length, 0); assert.equal(c.loadSplitQueue().length, 1);
 });
+// Dec 14: Mark imported Shilpa's bank feed from his own login. Her splits with "Mark" matched
+// the login, so no share reached him, and Splitwise recorded him as the payer.
+await test("splits made in another member's ledger go to the right person, with no push from the wrong payer", async () => {
+  const w = world(), c = w.boot(); let refreshed = 0;
+  vm.runInContext('currentOwner="mark";function writeOwner(){return "shilpa"}function canWriteOwner(){return true}', c);
+  c.checkPendingSharedTxns = async () => { refreshed++; };
+  assert.equal(c.defaultSplitPerson(), "Mark");
+  await w.run(() => c.commitImport(batch(), {}));
+  const sh = w.db.pending_shared_txns; assert.equal(sh.length, 3);
+  for (const s of sh) { assert.equal(s.from_owner, "shilpa"); assert.equal(s.to_owner, "mark"); assert.equal(s.proposed_txn.owner, "mark"); assert.ok(s.sw_expense_id == null); }
+  assert.ok(w.db.transactions.filter(t => t.amount_usd < 0).every(t => t.owner === "shilpa"));
+  assert.equal(w.swCreated.length, 0); assert.equal(refreshed, 1); assert.equal(w.store.dc_split_queue, undefined);
+});
+await test("a row opened in the combined view is split for its owner; an outside friend is refused, not misrecorded", async () => {
+  const w = world(), c = w.boot(); vm.runInContext('currentOwner="mark";function writeOwner(){return "mark"}function canWriteOwner(){return true}', c); c.checkPendingSharedTxns = async () => {};
+  const mk = (id, owner) => { const t = { id, owner, date: "2026-12-14", description: "Dinner " + id, category_id: "restaurant", amount_usd: 40, tags: [], transaction_group_id: null }; w.db.transactions.push({ ...t }); return t; };
+  const go = (t, person) => w.run(() => c.applyStagedReimbursement(t, { person, ratio: 0.5, paymentType: "Splitwise", pushSw: true }, null));
+  const a = await go(mk(1, "shilpa"), "Mark"); assert.equal(a.handoff, true); assert.equal(w.db.pending_shared_txns[0].from_owner, "shilpa"); assert.equal(w.db.pending_shared_txns[0].to_owner, "mark");
+  const b = await go(mk(2, "shilpa"), "Cleona"); assert.match(b.swError, /Shil.*paid this/); assert.equal(w.swCreated.length, 0);
+  const d = await go(mk(3, "mark"), "Shilpa"); assert.ok(d.swExpenseId); assert.equal(w.db.pending_shared_txns[1].to_owner, "shilpa"); assert.equal(w.swCreated.length, 1);
+});
 console.log(`\n${n} checks passed`);
