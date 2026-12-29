@@ -11,7 +11,7 @@
 
 ### v3.7 — Dec 28, 2026
 
-#### Unreleased
+#### v3.7.1
 <sub>Splits survive an interrupted import</sub>
 
 ##### Fixes
