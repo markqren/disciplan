@@ -479,27 +479,28 @@ export function applyGuards(raw: any, ctx: Pick<Ctx, "item" | "seen" | "explicit
 
 async function runAgent(ctx: Ctx, model: string) {
   const context = await buildContext(ctx);
+  const item = itemBlock(ctx.item, context);
+  const system = [{ type: "text", text: SYSTEM, cache_control: { type: "ephemeral" } }];
   // The item is the last cached block, so each lookup turn re-reads the prefix at a tenth of the price.
-  const messages: any[] = [{ role: "user", content: [{ type: "text", text: itemBlock(ctx.item, context), cache_control: { type: "ephemeral" } }] }];
+  const messages: any[] = [{ role: "user", content: [{ type: "text", text: item, cache_control: { type: "ephemeral" } }] }];
   const usage = newUsage();
   const lookups: { tool: string; input: unknown; rows: number }[] = [];
+  const found: string[] = [];
   let turns = 0, proposed: any = null;
 
-  while (turns < MAX_TURNS && !proposed) {
+  const ask = async (tools: any[], msgs: any[]) => {
     turns++;
-    // Out of lookups or turns: only propose is offered. (Newer models reject a forced
-    // tool_choice, so the choice is narrowed by the tool list instead.)
-    const last = turns === MAX_TURNS || lookups.length >= MAX_LOOKUPS;
-    const body: any = {
-      model, max_tokens: 1200,
-      system: [{ type: "text", text: SYSTEM, cache_control: { type: "ephemeral" } }],
-      tools: last ? TOOLS.filter(t => t.name === "propose") : TOOLS, messages,
-    };
-    const res = await anthropic("messages", body);
+    const res = await anthropic("messages", { model, max_tokens: 2000, system, tools, messages: msgs });
     if (!res.ok) throw new Error(`Anthropic ${res.status}: ${(await res.text()).slice(0, 300)}`);
     const data = await res.json();
     addUsage(usage, data.usage);
+    return data;
+  };
 
+  // The tool list never changes inside one conversation: the model's thinking is bound to
+  // it, and newer models also reject a forced tool_choice. Lookups past the limit are refused.
+  while (turns < MAX_TURNS && !proposed) {
+    const data = await ask(TOOLS, messages);
     const calls = (data.content || []).filter((b: any) => b.type === "tool_use");
     const final = calls.find((b: any) => b.name === "propose");
     if (final) { proposed = final.input; break; }
@@ -517,9 +518,17 @@ async function runAgent(ctx: Ctx, model: string) {
       try { out = await runLookup(ctx, call.name, call.input); }
       catch (e) { out = { text: `Lookup failed: ${(e as Error).message}`, rows: 0 }; }
       lookups.push({ tool: call.name, input: call.input, rows: out.rows });
+      found.push(`${call.name} ${JSON.stringify(call.input)}\n${out.text.slice(0, 2000)}`);
       results.push({ type: "tool_result", tool_use_id: call.id, content: out.text.slice(0, 4000) });
     }
     messages.push({ role: "assistant", content: data.content }, { role: "user", content: results });
+  }
+
+  // Still nothing: ask once more in a fresh conversation that offers only propose.
+  if (!proposed) {
+    const text = `${item}\n<lookups_already_made>\n${found.join("\n\n") || "(none)"}\n</lookups_already_made>\nCall propose now.`;
+    const data = await ask(TOOLS.filter(t => t.name === "propose"), [{ role: "user", content: [{ type: "text", text }] }]);
+    proposed = (data.content || []).find((b: any) => b.type === "tool_use" && b.name === "propose")?.input || null;
   }
   if (!proposed) throw new Error("The agent did not propose anything.");
   return { proposal: applyGuards(proposed, ctx), usage, lookups, turns };

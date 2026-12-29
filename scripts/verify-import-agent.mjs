@@ -142,21 +142,30 @@ await test("a lookup runs, its rows come back to the model, and it is logged", a
   assert.deepEqual(run.lookups.map(l => [l.tool, l.rows]), [["search_ledger", 1]]);
   assert.equal(db.pending_imports[0].parsed_data.proposed_link.id, 17279);
 });
-await test(`at most ${agent.MAX_LOOKUPS} lookups: extra ones are refused and the next turn must propose`, async () => {
+await test(`at most ${agent.MAX_LOOKUPS} lookups: extra ones are refused, and the tool list never changes mid-conversation`, async () => {
   const run = queue(157);
   script = [reply(...[1, 2, 3, 4, 5, 6].map(i => use("search_ledger", { text: "chewy" }, "c" + i))), reply(propose({}))];
   await poke();
   const results = requests[1].messages[2].content;
   assert.equal(results.filter(r => r.is_error).length, 2);
-  assert.deepEqual(requests[1].tools.map(t => t.name), ["propose"]);
+  assert.equal(requests[1].tools.length, 4, "the model's thinking is bound to the tool list");
   assert.equal(requests[1].tool_choice, undefined, "no forced tool choice: newer models reject it");
   assert.equal(run.lookups.length, agent.MAX_LOOKUPS);
 });
-await test("a model that keeps talking is made to propose, and one that never does is an error, not a guess", async () => {
+await test("a model that keeps looking is asked once more in a fresh conversation that offers only propose", async () => {
   const run = queue(157);
-  script = Array.from({ length: 5 }, () => ({ content: [{ type: "text", text: "thinking" }], stop_reason: "end_turn", usage: {} }));
+  const talk = () => ({ content: [{ type: "text", text: "thinking" }], stop_reason: "end_turn", usage: {} });
+  script = [reply(use("search_ledger", { text: "chewy" })), talk(), talk(), talk(), talk(), reply(propose({ link_transaction_id: 17236 }))];
   await poke();
-  assert.deepEqual(requests[4].tools.map(t => t.name), ["propose"]);
+  assert.deepEqual(requests[5].tools.map(t => t.name), ["propose"]);
+  assert.equal(requests[5].messages.length, 1, "no earlier turns are replayed");
+  assert.ok(requests[5].messages[0].content[0].text.includes("#17236 | 2026-11-27 | Chewy"), "what it already looked up is carried over");
+  assert.deepEqual([run.status, run.turns, run.proposal.link.id], ["done", 6, 17236]);
+});
+await test("a model that never proposes is an error, not a guess", async () => {
+  const run = queue(157);
+  script = Array.from({ length: 6 }, () => ({ content: [{ type: "text", text: "thinking" }], stop_reason: "end_turn", usage: {} }));
+  await poke();
   assert.equal(run.status, "error");
   assert.equal(db.pending_imports[0].description, "Rakuten - AliExpress", "the waiting row is left as it was");
 });
