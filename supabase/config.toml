@@ -5,3 +5,9 @@ project_id = "mjuannepfodstbsxweuc"
 # (This regressed once when a CLI deploy reset it to the default of true.)
 [functions.inbound-email]
 verify_jwt = false
+
+# A queue worker: the request only says "work on import_agent_runs". Runs are queued
+# by the service role or the database owner, so it needs no JWT (pg_net, and later inbound-email,
+# call it without one). With nothing queued it does nothing.
+[functions.import-agent]
+verify_jwt = false
