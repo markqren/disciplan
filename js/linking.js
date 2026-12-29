@@ -235,7 +235,7 @@ async function linkRakutenCashback(rakutenCandidates,allValid,createdTxns){
         await sb("cashback_redemptions",{method:"POST",headers:{"Prefer":"return=minimal"},body:JSON.stringify({
           date:c.date,item:c.description,payment_type:"Rakuten",
           cashback_type:"Dollar Value",redemption_amount:dv,redemption_rate:1,
-          dollar_value:dv,transaction_id:newTxn.id
+          dollar_value:dv,transaction_id:newTxn.id,...(newTxn.owner?{owner:newTxn.owner}:{})
         })});
       }
       console.log(parent

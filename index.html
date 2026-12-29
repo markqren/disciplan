@@ -52,7 +52,7 @@
   <div class="hdr-top">
     <span class="logo">the disciplan</span>
     <div class="hdr-meta">
-      <span style="font-size:10px;color:rgba(255,255,255,0.2);font-family:var(--mono);letter-spacing:0.02em">v3.7.4</span>
+      <span style="font-size:10px;color:rgba(255,255,255,0.2);font-family:var(--mono);letter-spacing:0.02em">v3.7.5</span>
       <span class="dbst" id="dbStatus" style="color:var(--y)">● connecting...</span>
       <button class="ref-btn" id="refreshBtn" title="Refresh data">↻</button>
       <button class="ref-btn" id="historyBtn" title="History &amp; undo" onclick="openHistoryPanel()">↺</button>
@@ -338,7 +338,7 @@ async function init(){
   }
   // Check for pending email imports
   try{
-    const pr=await fetch(`${SB_URL}/rest/v1/pending_imports?status=eq.pending&select=id&limit=1`,{headers:authHeaders({Prefer:"count=exact"})});
+    const pr=await fetch(`${SB_URL}/rest/v1/pending_imports?status=eq.pending&select=id&limit=1${emailInboxQS()}`,{headers:authHeaders({Prefer:"count=exact"})});
     if(pr.ok){
       const pc=pr.headers.get("content-range")?.split("/")[1];
       state.pendingEmails=pc?parseInt(pc):0;

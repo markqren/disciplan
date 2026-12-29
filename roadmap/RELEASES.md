@@ -11,6 +11,12 @@
 
 ### v3.7 — Dec 28, 2026
 
+#### v3.7.5
+<sub>Forwarded emails go to the ledger of whoever sent them</sub>
+
+##### Fixes
+- **Email imports pick the right ledger (FEA-140)** — Approving forwarded emails with another member's ledger open saved them there. Each email now goes to the ledger of the person who forwarded it, along with its cash back record, and the review list says so when that isn't the ledger on screen. Members see only their own forwarded emails. (~20,000 tokens)
+
 #### v3.7.4
 <sub>Splits belong to whoever paid, not whoever is signed in</sub>
 

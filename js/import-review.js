@@ -73,6 +73,24 @@ function importCashbackField(c,amtInp){
   return wrap;
 }
 
+// A forwarded email belongs to whoever forwarded it (the inbound function records that as
+// sent_by), not to the ledger that happens to be open. Unknown: whoever is signed in.
+function emailImportOwner(row){
+  const o=row&&(row.owner||(row.parsed_data&&row.parsed_data.sent_by));
+  return o&&(householdMembers||[]).some(m=>m.owner===o)?o:currentOwner;
+}
+// Someone who can only write their own ledger only sees their own emails.
+function emailInboxQS(){
+  if(currentOwner==null||isAdmin())return"";
+  const o=encodeURIComponent(currentOwner);
+  return`&or=(parsed_data->>sent_by.eq.${o},parsed_data->>sent_by.is.null)`;
+}
+function emailOwnerNote(c){
+  if(!c._owner||c._owner===writeOwner())return"";
+  const m=(householdMembers||[]).find(x=>x.owner===c._owner);
+  return`Saves to ${(m&&m.display_name)||c._owner}'s ledger`;
+}
+
 async function commitElectedCashback(valid,inserted){
   const posts=[];
   for(let i=0;i<valid.length;i++){
@@ -84,7 +102,7 @@ async function commitElectedCashback(valid,inserted){
     if(!(dv>0))continue;
     posts.push({date:c.date,item:c.description,payment_type:c.payment_type,
       cashback_type:"Dollar Value",redemption_amount:dv,redemption_rate:1,
-      dollar_value:dv,transaction_id:ins.id});
+      dollar_value:dv,transaction_id:ins.id,...(ins.owner?{owner:ins.owner}:{})});
   }
   if(posts.length)await sb("cashback_redemptions",{method:"POST",headers:{"Prefer":"return=minimal"},body:JSON.stringify(posts)});
 }
@@ -1294,6 +1312,8 @@ function renderEmailReviewTable(container,candidates){
       descSub.textContent=c._skipReason||c._emailSubject||"";
     }
     descTd.append(descMain,descSub);
+    const ownNote=emailOwnerNote(c);
+    if(ownNote)descTd.append(h("div",{style:{fontSize:"10px",color:"var(--y)",marginTop:"2px"}},ownNote));
     if((c._parseErrors||[]).length&&c._status!=="committed"){
       descTd.append(h("div",{style:{fontSize:"10px",color:"var(--y)",marginTop:"1px",whiteSpace:"normal"}},"\u26A0 "+c._parseErrors.join(" ")));
     }
@@ -1771,7 +1791,7 @@ async function commitEmailImports(candidates){
     amount_usd:Math.round(c.amount_usd*100)/100,
     payment_type:c.payment_type,tags:parseTags((c.tag||"").toLowerCase()),
     daily_cost:c.daily_cost,service_days:c.service_days,credit:c.credit||"",
-    import_batch:batchId,...importSubFields(c)
+    import_batch:batchId,...importSubFields(c),owner:c._owner||undefined
   }));
   await ensureTagsExist(rows.flatMap(r=>r.tags));
   const created=await sb("transactions",{method:"POST",headers:{"Prefer":"return=representation"},body:JSON.stringify(rows)});
