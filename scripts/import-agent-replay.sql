@@ -5,7 +5,7 @@
 
 -- 1. Queue every committed email import under a batch label.
 INSERT INTO disciplan.import_agent_runs (mode, ref_id, batch)
-SELECT 'replay', id, 'replay-1' FROM disciplan.pending_imports WHERE status = 'committed' ORDER BY id;
+SELECT 'replay', id, 'replay-2' FROM disciplan.pending_imports WHERE status = 'committed' ORDER BY id;
 
 -- 2. Start workers. Each call works one queued run; repeat until the queue is empty.
 SELECT net.http_post(
@@ -13,7 +13,7 @@ SELECT net.http_post(
   body := '{}'::jsonb, headers := '{"Content-Type":"application/json"}'::jsonb, timeout_milliseconds := 150000)
 FROM generate_series(1, 8);
 
-SELECT status, count(*) FROM disciplan.import_agent_runs WHERE batch = 'replay-1' GROUP BY 1;
+SELECT status, count(*) FROM disciplan.import_agent_runs WHERE batch = 'replay-2' GROUP BY 1;
 
 -- 3. Results: the agent next to the old pipeline, on the same emails.
 SELECT p.source,
@@ -30,11 +30,11 @@ SELECT p.source,
   round(avg(jsonb_array_length(r.lookups)), 2)                          AS avg_lookups,
   round(sum(r.cost_usd), 2)                                             AS est_cost_usd
 FROM disciplan.import_agent_runs r JOIN disciplan.pending_imports p ON p.id = r.ref_id
-WHERE r.batch = 'replay-1' AND r.status = 'done'
+WHERE r.batch = 'replay-2' AND r.status = 'done'
 GROUP BY ROLLUP (p.source) ORDER BY 2 DESC;
 
 -- Is its confidence worth trusting? Share of rows fully right, by confidence.
 SELECT r.proposal->>'confidence' AS confidence, count(*) AS emails,
   count(*) FILTER (WHERE (r.score->>'category')::boolean AND r.score->>'description' IN ('exact','close')
     AND coalesce(r.score->>'link', 'correct') IN ('correct','correct_none')) AS all_right
-FROM disciplan.import_agent_runs r WHERE r.batch = 'replay-1' AND r.status = 'done' GROUP BY 1;
+FROM disciplan.import_agent_runs r WHERE r.batch = 'replay-2' AND r.status = 'done' GROUP BY 1;

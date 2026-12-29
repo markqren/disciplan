@@ -484,7 +484,8 @@ export function applyGuards(raw: any, ctx: Pick<Ctx, "item" | "seen" | "explicit
     if (!name) continue;
     const fromNote = ctx.noteTags.has(name) || [...ctx.noteTags].some(n => sameTagNear(n, [name]) === name);
     if (ctx.noteTags.has(name) && !ctx.tagNames.has(name)) {
-      const existing = sameTagNear(name, ctx.nearTags);
+      const shortYear = name.replace(/20(\d\d)$/, "$1");  // cdmx2026 → cdmx26
+      const existing = ctx.tagNames.has(shortYear) ? shortYear : sameTagNear(name, ctx.nearTags);
       if (existing) { notes.push(`Used your tag "${existing}" for "${name}".`); name = existing; }
     }
     if (p.tags.includes(name)) continue;

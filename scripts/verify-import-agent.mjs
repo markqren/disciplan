@@ -202,6 +202,7 @@ await test("a credit takes a tag only from the note, and a mistyped note tag map
   assert.deepEqual(guard({ tags: ["patagonia"] }, { noteTags: ["patagonia"] }).tags, ["patagonia"]);
   const p = guard({ tags: ["cdmx2026"] }, { noteTags: ["cdmx2026"], near: ["cdmx26"] });
   assert.deepEqual(p.tags, ["cdmx26"]); assert.match(p.notes[0], /Used your tag "cdmx26"/); assert.equal(p.confidence, "high");
+  assert.deepEqual(guard({}, { noteTags: ["cdmx2026"], near: [] }).tags, ["cdmx26"], "a four-digit year maps to the two-digit tag even after the trip");
   assert.deepEqual(guard({}, { noteTags: ["newtrip"] }).tags, ["newtrip"], "the note's tag is applied even if the agent forgot it");
 });
 await test("service period: the category's usual period, or the linked purchase's for a credit", async () => {
