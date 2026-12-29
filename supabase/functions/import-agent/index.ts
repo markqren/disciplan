@@ -13,20 +13,12 @@
 // "work on the queue", so it needs no secret: without a queued run it does nothing.
 // deno-lint-ignore-file no-explicit-any
 
-import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
-
-const ANTHROPIC_KEY = Deno.env.get("ANTHROPIC_API_KEY") || "";
-const SB_URL = Deno.env.get("SUPABASE_URL")!;
-const SB_SERVICE_KEY = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
-const DB_SCHEMA = Deno.env.get("DB_SCHEMA") || "disciplan";
+import { addUsage, anthropic, newUsage, openDb, resolveModel, usageColumns } from "./net.ts";
+export { estimateCost } from "./net.ts";
 
 const HOUSEHOLD_ID = 1;
 export const MAX_LOOKUPS = 4;
 const MAX_TURNS = 5;
-const MODEL_FALLBACK = "claude-sonnet-4-6";
-// US$ per million tokens (input, output), by model family. An estimate for the run
-// log: check it against the Anthropic bill before relying on it.
-const PRICES: Record<string, [number, number]> = { opus: [15, 75], sonnet: [3, 15], haiku: [1, 5] };
 
 export const CATEGORIES = ["entertainment", "accommodation", "games", "food", "groceries", "restaurant", "home", "rent",
   "furniture", "health", "personal", "clothes", "tech", "transportation", "utilities", "financial", "other", "income",
@@ -485,32 +477,11 @@ export function applyGuards(raw: any, ctx: Pick<Ctx, "item" | "seen" | "explicit
 // The loop
 // ═══════════════════════════════════════════════════════
 
-async function resolveModel(db: any): Promise<string> {
-  const { data } = await db.from("preferences").select("value").eq("key", "import_agent_model").limit(1);
-  const pinned = data?.[0]?.value;
-  if (typeof pinned === "string" && pinned.trim()) return pinned.trim();
-  try {
-    const res = await fetch("https://api.anthropic.com/v1/models?limit=1000", { headers: { "x-api-key": ANTHROPIC_KEY, "anthropic-version": "2023-06-01" } });
-    if (!res.ok) throw new Error(`http_${res.status}`);
-    const list = ((await res.json()).data || []) as { id: string; created_at: string }[];
-    const newest = list.filter(m => m.id.startsWith("claude-sonnet-")).sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at))[0];
-    return newest?.id || MODEL_FALLBACK;
-  } catch (e) {
-    console.error("Model lookup failed:", (e as Error).message);
-    return MODEL_FALLBACK;
-  }
-}
-
-export function estimateCost(model: string, u: { input: number; output: number; cacheWrite: number; cacheRead: number }): number {
-  const [pin, pout] = PRICES[Object.keys(PRICES).find(f => model.includes(f)) || "sonnet"];
-  return Math.round(((u.input + u.cacheWrite * 1.25 + u.cacheRead * 0.1) * pin + u.output * pout) / 1e6 * 1e5) / 1e5;
-}
-
 async function runAgent(ctx: Ctx, model: string) {
   const context = await buildContext(ctx);
   // The item is the last cached block, so each lookup turn re-reads the prefix at a tenth of the price.
   const messages: any[] = [{ role: "user", content: [{ type: "text", text: itemBlock(ctx.item, context), cache_control: { type: "ephemeral" } }] }];
-  const usage = { input: 0, output: 0, cacheWrite: 0, cacheRead: 0 };
+  const usage = newUsage();
   const lookups: { tool: string; input: unknown; rows: number }[] = [];
   let turns = 0, proposed: any = null;
 
@@ -523,17 +494,10 @@ async function runAgent(ctx: Ctx, model: string) {
       tools: TOOLS, messages,
       tool_choice: last ? { type: "tool", name: "propose" } : { type: "auto" },
     };
-    const res = await fetch("https://api.anthropic.com/v1/messages", {
-      method: "POST",
-      headers: { "x-api-key": ANTHROPIC_KEY, "anthropic-version": "2023-06-01", "Content-Type": "application/json" },
-      body: JSON.stringify(body),
-    });
+    const res = await anthropic("messages", body);
     if (!res.ok) throw new Error(`Anthropic ${res.status}: ${(await res.text()).slice(0, 300)}`);
     const data = await res.json();
-    usage.input += data.usage?.input_tokens || 0;
-    usage.output += data.usage?.output_tokens || 0;
-    usage.cacheWrite += data.usage?.cache_creation_input_tokens || 0;
-    usage.cacheRead += data.usage?.cache_read_input_tokens || 0;
+    addUsage(usage, data.usage);
 
     const calls = (data.content || []).filter((b: any) => b.type === "tool_use");
     const final = calls.find((b: any) => b.name === "propose");
@@ -662,9 +626,7 @@ async function work(db: any, run: any, model: string) {
   if (!replay) await writeToPending(db, row, out.proposal, { id: run.id, model });
   return {
     proposal: out.proposal, expected, score: replay ? scoreProposal(out.proposal, expected) : null,
-    lookups: out.lookups, turns: out.turns,
-    input_tokens: out.usage.input, output_tokens: out.usage.output, cache_write_tokens: out.usage.cacheWrite, cache_read_tokens: out.usage.cacheRead,
-    cost_usd: estimateCost(model, out.usage),
+    lookups: out.lookups, turns: out.turns, ...usageColumns(model, out.usage),
   };
 }
 
@@ -691,13 +653,12 @@ Deno.serve(async (req: Request): Promise<Response> => {
   let body: any = {};
   try { body = await req.json(); } catch { /* an empty poke works the oldest queued run */ }
 
-  const db = createClient(SB_URL, SB_SERVICE_KEY, { db: { schema: DB_SCHEMA } });
+  const db = openDb();
   const run = await claim(db, Number(body?.run_id) || undefined);
   if (!run) return json({ status: "nothing_queued" });
 
   let model = run.model || "";
   try {
-    if (!ANTHROPIC_KEY) throw new Error("ANTHROPIC_API_KEY is not set.");
     model = model || await resolveModel(db);
     const result = await work(db, run, model);
     await db.from("import_agent_runs").update({ ...result, model, status: "done", finished_at: new Date().toISOString() }).eq("id", run.id);

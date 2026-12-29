@@ -54,8 +54,10 @@ let handler;
 globalThis.Deno = { env: { get: k => ({ ANTHROPIC_API_KEY: "k", SUPABASE_URL: "u", SUPABASE_SERVICE_ROLE_KEY: "s" })[k] }, serve: fn => { handler = fn; } };
 
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "import-agent-"));
-fs.writeFileSync(path.join(tmp, "index.ts"), fs.readFileSync(path.join(root, "supabase/functions/import-agent/index.ts"), "utf8")
-  .replace(/import \{ createClient \} from "https:[^"]+";/, "const createClient: any = (globalThis as any).__createClient;"));
+for (const f of ["index.ts", "net.ts"]) {
+  fs.writeFileSync(path.join(tmp, f), fs.readFileSync(path.join(root, "supabase/functions/import-agent", f), "utf8")
+    .replace(/import \{ createClient \} from "https:[^"]+";/, "const createClient: any = (globalThis as any).__createClient;"));
+}
 const agent = await import(pathToFileURL(path.join(tmp, "index.ts")).href);
 fs.rmSync(tmp, { recursive: true });
 const quiet = console.error; console.error = () => {};
