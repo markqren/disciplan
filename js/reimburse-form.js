@@ -26,6 +26,10 @@ async function applyStagedReimbursement(txn,spec,batchId){
   if(r&&r.newId&&batchId){
     try{await sb(`transactions?id=eq.${r.newId}`,{method:"PATCH",headers:{"Prefer":"return=minimal"},body:JSON.stringify({import_batch:batchId})})}catch(e){}
   }
+  return Object.assign({r},await pushStagedSplit(txn,r,spec));
+}
+// Create the Splitwise expense for a reimbursement that is already in the ledger.
+async function pushStagedSplit(txn,r,spec){
   let swExpenseId=null,swError=null;
   const shouldPush=!!(spec.swPayload||spec.pushSw);
   if(shouldPush){
@@ -48,7 +52,7 @@ async function applyStagedReimbursement(txn,spec,batchId){
       console.warn("Import Splitwise push failed:",swError);
     }
   }
-  return{r,swExpenseId,swError,pushed:shouldPush};
+  return{swExpenseId,swError,pushed:shouldPush};
 }
 
 function openReimburseForm(txn,opts){

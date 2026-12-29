@@ -815,6 +815,7 @@ async function renderLedger(el){
   function batchWritable(sel){if(sel.some(t=>!canWriteOwner(t.owner))){alert("Some selected transactions belong to another member \u2014 you can only edit your own.");return false}return true}
   const bbEdit=h("button",{class:"bb-btn bb-edit",onClick:()=>{const sel=currentTxns.filter(t=>selected.has(t.id));if(!batchWritable(sel))return;openBatchEditModal(sel,()=>{selected.clear();updateBatchBar();loadPage()})}},"\u270F Edit");
   const bbLink=h("button",{class:"bb-btn bb-link",onClick:()=>{const sel=currentTxns.filter(t=>selected.has(t.id));if(!batchWritable(sel))return;doBatchLink(sel,()=>{selected.clear();updateBatchBar();loadPage()})}},"\uD83D\uDD17 Link");
+  const bbSplit=h("button",{class:"bb-btn bb-edit",onClick:()=>{const sel=currentTxns.filter(t=>selected.has(t.id));if(!batchWritable(sel))return;openBatchSplit(sel,()=>{selected.clear();updateBatchBar();loadPage()})}},"\uD83D\uDCB8 Split");
   const bbCopy=h("button",{class:"bb-btn bb-copy",onClick:async()=>{
     const pMap={accommodation:"Entertainment",games:"Entertainment",groceries:"Food",restaurant:"Food",rent:"Home",furniture:"Home",clothes:"Personal",tech:"Personal"};
     const rows=currentTxns.filter(t=>selected.has(t.id));
@@ -848,7 +849,7 @@ async function renderLedger(el){
     }catch(e){alert("Batch delete failed: "+e.message);bbDel.textContent="\uD83D\uDDD1 Delete";bbDel.disabled=false;bbDel.dataset.confirm="0"}
   }},"\uD83D\uDDD1 Delete");
   const bbCancel=h("button",{class:"bb-btn bb-cancel",onClick:()=>exitSelectMode()},"\u2715 Cancel");
-  batchBar.append(bbCount,bbEdit,bbLink,bbCopy,bbDel,bbCancel);
+  batchBar.append(bbCount,bbEdit,bbLink,bbSplit,bbCopy,bbDel,bbCancel);
   document.body.append(batchBar);
 
   function exitSelectMode(){selectMode=false;selected.clear();updateBatchBar();document.querySelectorAll(".ldg-chk").forEach(c=>c.closest("th,td").style.display="none");selBtn.textContent="\u2610"}

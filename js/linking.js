@@ -530,33 +530,6 @@ async function createReimbursement(originalTxn,person,splitRatio,paymentType,not
   return{result,newId,groupId,originalId:originalTxn.id,reimbAmount};
 }
 
-// Create the confirmed rent split for an imported Bilt rent charge: a local
-// Splitwise reimbursement (joined to the rent's group, tagged with the import
-// batch so undo removes it) plus, when requested, a real Splitwise API expense.
-// rentTxn must be the inserted row {id,date,description,category_id,amount_usd,
-// service_start,service_end,transaction_group_id,tag}. Never throws — the local
-// reimbursement is created first; a Splitwise push failure is logged, not fatal.
-async function createRentSplit(rentTxn,split,batchId){
-  const person=(split&&split.person)||"Shilpa";
-  const ratio=(split&&split.ratio)||0.5;
-  const r=await createReimbursement(rentTxn,person,ratio,"Splitwise","","");
-  if(r&&r.newId&&batchId){
-    try{await sb(`transactions?id=eq.${r.newId}`,{method:"PATCH",headers:{"Prefer":"return=minimal"},body:JSON.stringify({import_batch:batchId})})}catch(e){}
-  }
-  let swExpenseId=null,swError=null;
-  if(split&&split.push){
-    try{
-      const res=await pushRentSplitToSplitwise(rentTxn,r,person);
-      swExpenseId=res&&res.expense_id||null;
-      if(!swExpenseId)swError="Splitwise returned no expense id";
-    }catch(e){
-      swError=(e&&e.message)||String(e);
-      console.warn("Rent Splitwise push failed:",swError);
-    }
-  }
-  return{r,swExpenseId,swError,pushed:!!(split&&split.push)};
-}
-
 // Push a rent split to Splitwise using the remembered friend/group mapping for
 // `person` (falling back to a name match against the live friend list). Mirrors
 // the payload the manual Reimburse form builds (group participants vs 1:1 friend).
