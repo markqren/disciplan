@@ -11,7 +11,7 @@
 
 ### v3.7 — Dec 28, 2026
 
-#### Unreleased
+#### v3.7.5
 <sub>Forwarded emails go to the ledger of whoever sent them</sub>
 
 ##### Fixes
