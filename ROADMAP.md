@@ -1,6 +1,6 @@
 # Disciplan — Roadmap & Feedback Tracker
 
-**Last updated:** Dec 28, 2026 | [disciplan.netlify.app](https://disciplan.netlify.app) | Stack: index.html + js/*.js modules + Chart.js + Supabase
+**Last updated:** Dec 29, 2026 | [disciplan.netlify.app](https://disciplan.netlify.app) | Stack: index.html + js/*.js modules + Chart.js + Supabase
 
 ---
 
@@ -26,6 +26,7 @@
 - **Import inbox only takes mail from the household** — The inbox address is in a public repo and accepted email from anyone. It now takes mail only from members' sign-in addresses plus extra addresses listed in the `import_senders` preference; anything else is ignored before any AI call. Forging a sender is still possible until Postmark's webhook URL carries the secret and `INBOUND_EMAIL_REQUIRE_SECRET` is set to `true`. Each import records who sent it. (~12,000 tokens)
 - **One row per Rakuten order** — Forwarding the same order again updates the row waiting for review, and a "confirmed" email for a credit already in the ledger is skipped. Order numbers with letters are read whole, Rakuten's pre-tax totals match the taxed charge, and the store name no longer includes the rest of the note. (~12,000 tokens)
 - **Schwab Investor Checking in the bank feed** — The app knows the Schwab checking layout, so Schwab rows from a bank sync review and save like the other banks. (~6,000 tokens)
+- **Importer keys in one file** — `inbound-email` now keeps its environment, database client, Anthropic and Postmark calls and the webhook check in `net.ts`. The function is three files to upload: `index.ts`, `bank-feed-email.ts` and `net.ts`. No behaviour change. (~8,000 tokens)
 
 ### v3.6 — Dec 16, 2026
 

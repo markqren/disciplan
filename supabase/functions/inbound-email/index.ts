@@ -1,22 +1,14 @@
 // FEA-39: Inbound Email → pending_imports Edge Function
 // Receives Postmark webhook, parses email, writes to staging table.
 // Postmark inbound address: 8e70a9e284a1705b967239e049a59b65@inbound.postmarkapp.com
+//
+// DEPLOY: this function is three files. Upload index.ts, bank-feed-email.ts AND net.ts
+// (verify_jwt false). Leaving one out breaks the import at start-up.
 
-import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
+import { anthropic, HAS_AI, openDb, pinnedModel, postmarkFrom, postmarkSend, webhookAllowed, type Db } from "./net.ts";
 import {
   BANK_FEED_SUBJECT, bankFeedMessageId, bankFeedReply, bankFeedReplyEmail, extractBankFeedPayload, senderEmail,
 } from "./bank-feed-email.ts";
-
-// ── Environment ──
-const WEBHOOK_SECRET = Deno.env.get("INBOUND_EMAIL_SECRET");
-const ANTHROPIC_KEY = Deno.env.get("ANTHROPIC_API_KEY");
-const SB_URL = Deno.env.get("SUPABASE_URL")!;
-const SB_SERVICE_KEY = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
-// PostgREST schema. Defaults to "disciplan" (where all tables live since the
-// 20260513000003_disciplan_schema.sql migration). A missing DB_SCHEMA secret
-// must NOT silently fall back to "public" — that table no longer exists there
-// and every insert would 500, dropping inbound emails. Override only if needed.
-const DB_SCHEMA = Deno.env.get("DB_SCHEMA") || "disciplan";
 
 // ── Claude model resolution ──
 // Anthropic retires dated model ids, and a hardcoded id 404s every AI call
@@ -29,14 +21,12 @@ const MODEL_CACHE_TTL_MS = 6 * 60 * 60 * 1000;
 const modelCache: Partial<Record<ModelFamily, { id: string; at: number }>> = {};
 
 async function latestModel(family: ModelFamily): Promise<string> {
-  const pinned = Deno.env.get(`ANTHROPIC_${family.toUpperCase()}_MODEL`);
+  const pinned = pinnedModel(family);
   if (pinned) return pinned;
   const hit = modelCache[family];
   if (hit && Date.now() - hit.at < MODEL_CACHE_TTL_MS) return hit.id;
   try {
-    const res = await fetch("https://api.anthropic.com/v1/models?limit=1000", {
-      headers: { "x-api-key": ANTHROPIC_KEY || "", "anthropic-version": "2023-06-01" },
-    });
+    const res = await anthropic("models?limit=1000");
     if (!res.ok) throw new Error(`http_${res.status}`);
     const { data } = await res.json() as { data?: { id: string; created_at: string }[] };
     const newest = (data || [])
@@ -723,7 +713,7 @@ interface HistoricalMatch {
 }
 
 async function lookupTransactionHistory(
-  supabase: ReturnType<typeof createClient>,
+  supabase: Db,
   description: string,
 ): Promise<HistoricalMatch[]> {
   if (!description) return [];
@@ -845,7 +835,7 @@ function keywordTokens(blob: string, max = 8): string[] {
 // into: pending_imports.household_id is left to its column default (1).
 const INBOX_HOUSEHOLD_ID = 1;
 async function fetchNamedLinks(
-  supabase: ReturnType<typeof createClient>,
+  supabase: Db,
   ids: number[],
 ): Promise<{ found: LinkCandidate[]; missing: number[] }> {
   if (!ids.length) return { found: [], missing: [] };
@@ -895,7 +885,7 @@ function applyNamedLinks(items: (AIResult | null)[], ids: number[], found: LinkC
 }
 
 async function fetchLinkCandidates(
-  supabase: ReturnType<typeof createClient>,
+  supabase: Db,
   hints: { text: string; counterparty?: string; named?: LinkCandidate[] },
 ): Promise<LinkCandidate[]> {
   const since = new Date(Date.now() - 180 * 86_400_000).toISOString().slice(0, 10);
@@ -967,7 +957,7 @@ Return ONLY JSON:
 Each row links on its own: give each its own link_transaction_id, or omit it. order_id is the order or reference number printed for that row, when there is one. Omit link_transaction_id, link_reason, and service_period when not applicable.`;
 
 async function aiReviewEmail(
-  supabase: ReturnType<typeof createClient>,
+  supabase: Db,
   source: string,
   parsed: ParsedEmail | null,
   subject: string,
@@ -976,7 +966,7 @@ async function aiReviewEmail(
   forwardingNote: ForwardingNote | null,
   namedLinks: LinkCandidate[] = [],
 ): Promise<ReviewItem[] | null> {
-  if (!ANTHROPIC_KEY) return null;
+  if (!HAS_AI) return null;
 
   const hintText = [subject, forwardingNote?.raw || "", parsed?.description || "", String(parsed?.parsed_data?.counterparty || ""), String(parsed?.parsed_data?.note || "")].join(" ");
   const counterparty = String(parsed?.parsed_data?.counterparty || "");
@@ -1003,13 +993,7 @@ LEDGER CANDIDATES (link only to one of these ids):
 ${candidateBlock}`;
 
   try {
-    const response = await fetch("https://api.anthropic.com/v1/messages", {
-      method: "POST",
-      headers: {
-        "x-api-key": ANTHROPIC_KEY,
-        "anthropic-version": "2023-06-01",
-        "Content-Type": "application/json",
-      },
+    const response = await anthropic("messages", {
       body: JSON.stringify({
         model: await latestModel("sonnet"),
         max_tokens: 2000,
@@ -1195,9 +1179,9 @@ async function aiCategorize(
   subject: string,
   textBody: string,
   forwardingNote: ForwardingNote | null,
-  supabaseClient?: ReturnType<typeof createClient>,
+  supabaseClient?: Db,
 ): Promise<AIResult | null> {
-  if (!ANTHROPIC_KEY) return null;
+  if (!HAS_AI) return null;
 
   // Fetch transaction history for pattern matching
   let history: HistoricalMatch[] = [];
@@ -1224,13 +1208,7 @@ async function aiCategorize(
     : buildEnrichmentPrompt(source, parsed!, forwardingNote, history, servicePeriodHint);
 
   try {
-    const response = await fetch("https://api.anthropic.com/v1/messages", {
-      method: "POST",
-      headers: {
-        "x-api-key": ANTHROPIC_KEY,
-        "anthropic-version": "2023-06-01",
-        "Content-Type": "application/json",
-      },
+    const response = await anthropic("messages", {
       body: JSON.stringify({
         model: await latestModel("sonnet"),
         max_tokens: 1000,
@@ -1334,13 +1312,7 @@ Notes:
 - Extract the actual store/merchant name from the note or email context`;
 
   try {
-    const response = await fetch("https://api.anthropic.com/v1/messages", {
-      method: "POST",
-      headers: {
-        "x-api-key": ANTHROPIC_KEY,
-        "anthropic-version": "2023-06-01",
-        "Content-Type": "application/json",
-      },
+    const response = await anthropic("messages", {
       body: JSON.stringify({
         model: await latestModel("sonnet"),
         max_tokens: 500,
@@ -1651,7 +1623,7 @@ function buildCandidate(
 //   waiting for review -> update that row (a forward without a note keeps the old note's details)
 //   already in the ledger -> keep a skipped row that says so
 async function settleRepeatOrder(
-  supabase: ReturnType<typeof createClient>,
+  supabase: Db,
   candidate: Record<string, unknown>,
 ): Promise<{ action: "insert" } | { action: "update"; id: number; row: Record<string, unknown> }> {
   const pd = (candidate.parsed_data || {}) as Record<string, unknown>;
@@ -1719,7 +1691,7 @@ async function settleRepeatOrder(
 // second mailbox). Returns address -> owner, or null when the lookup itself failed.
 // This stops mail from strangers. It does not stop a forged From on its own: that
 // needs the webhook secret (INBOUND_EMAIL_REQUIRE_SECRET).
-async function approvedSenders(supabase: ReturnType<typeof createClient>): Promise<Map<string, string> | null> {
+async function approvedSenders(supabase: Db): Promise<Map<string, string> | null> {
   try {
     const [profiles, users, extra] = await Promise.all([
       supabase.from("profiles").select("auth_uid, owner").eq("household_id", INBOX_HOUSEHOLD_ID),
@@ -1747,18 +1719,9 @@ async function approvedSenders(supabase: ReturnType<typeof createClient>): Promi
   }
 }
 
-// The secret Postmark was given, from a header, Basic auth, or ?key= on the webhook URL.
-function webhookSecret(req: Request): string {
-  const header = req.headers.get("X-Webhook-Secret");
-  if (header) return header;
-  const basic = (req.headers.get("Authorization") || "").match(/^Basic\s+(.+)$/i);
-  if (basic) { try { return atob(basic[1]).split(":").slice(1).join(":"); } catch { return basic[1]; } }
-  try { return new URL(req.url).searchParams.get("key") || ""; } catch { return ""; }
-}
-
 // The token in the payload is the credential (anyone can forge a From header);
 // bank_feed_email_receive checks it with the sender. Always 200 so Postmark doesn't retry.
-async function handleBankFeedEmail(supabase: ReturnType<typeof createClient>, payload: any): Promise<Response> {
+async function handleBankFeedEmail(supabase: Db, payload: any): Promise<Response> {
   const sender = senderEmail(payload);
   const messageId = bankFeedMessageId(payload);
   const feed = extractBankFeedPayload(payload, htmlToText);
@@ -1778,14 +1741,9 @@ async function handleBankFeedEmail(supabase: ReturnType<typeof createClient>, pa
   }
   console.log(`bank feed email from ${sender}: ${result?.status}${result?.duplicate ? " (duplicate)" : ""} run ${result?.run_id ?? "-"}`);
 
-  const POSTMARK_TOKEN = Deno.env.get("POSTMARK_SERVER_TOKEN");
-  const POSTMARK_FROM = Deno.env.get("POSTMARK_FROM_EMAIL");
-  if (result?.known_sender && !result?.duplicate && POSTMARK_TOKEN && POSTMARK_FROM) {
-    const res = await fetch("https://api.postmarkapp.com/email", {
-      method: "POST",
-      headers: { "X-Postmark-Server-Token": POSTMARK_TOKEN, "Content-Type": "application/json" },
-      body: JSON.stringify(bankFeedReplyEmail(payload, sender, POSTMARK_FROM, bankFeedReply(result))),
-    });
+  const replyFrom = postmarkFrom();
+  if (result?.known_sender && !result?.duplicate && replyFrom) {
+    const res = await postmarkSend(bankFeedReplyEmail(payload, sender, replyFrom, bankFeedReply(result)));
     if (!res.ok) console.error(`bank feed reply to ${sender} failed: ${res.status} ${await res.text()}`);
   }
   return new Response(JSON.stringify({ ok: true, bank_feed: result?.status ?? "error" }), {
@@ -1805,11 +1763,7 @@ Deno.serve(async (req: Request): Promise<Response> => {
   // 1. Validate webhook secret
   // A wrong secret is always refused. A missing one is refused once
   // INBOUND_EMAIL_REQUIRE_SECRET is "true" (set it after Postmark's webhook URL carries the secret).
-  const reqSecret = webhookSecret(req);
-  const requireSecret = Deno.env.get("INBOUND_EMAIL_REQUIRE_SECRET") === "true";
-  if (WEBHOOK_SECRET && (reqSecret ? reqSecret !== WEBHOOK_SECRET : requireSecret)) {
-    return new Response("Unauthorized", { status: 401 });
-  }
+  if (!webhookAllowed(req)) return new Response("Unauthorized", { status: 401 });
 
   // 2. Parse Postmark payload
   const payload = await req.json();
@@ -1823,7 +1777,7 @@ Deno.serve(async (req: Request): Promise<Response> => {
   } = payload;
 
   // 3. Init Supabase client (service role — bypasses RLS)
-  const supabase = createClient(SB_URL, SB_SERVICE_KEY, { db: { schema: DB_SCHEMA } });
+  const supabase = openDb();
 
   // 3.4. Bank feed sent by a household member's Claude (FEA-129E)
   if (subject && BANK_FEED_SUBJECT.test(subject)) {
@@ -1938,7 +1892,7 @@ Deno.serve(async (req: Request): Promise<Response> => {
         //   2. Reject if the lesson itself starts with a banned override phrase.
         //   3. Reject if the resulting document trips the size guardrails.
         //   4. Otherwise queue into principles_pending for operator review (AI portal).
-        if (ANTHROPIC_KEY && comment && comment.length > 20) {
+        if (HAS_AI && comment && comment.length > 20) {
           try {
             const { data: ctxRows } = await supabase
               .from("insight_context")
@@ -1947,13 +1901,7 @@ Deno.serve(async (req: Request): Promise<Response> => {
               .limit(1);
             const currentPrinciples = ctxRows?.[0]?.content || "";
 
-            const distillRes = await fetch("https://api.anthropic.com/v1/messages", {
-              method: "POST",
-              headers: {
-                "x-api-key": ANTHROPIC_KEY,
-                "anthropic-version": "2023-06-01",
-                "Content-Type": "application/json",
-              },
+            const distillRes = await anthropic("messages", {
               body: JSON.stringify({
                 model: await latestModel("haiku"),
                 max_tokens: 300,

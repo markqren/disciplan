@@ -63,9 +63,10 @@ const env = { ANTHROPIC_API_KEY: "k", SUPABASE_URL: "u", SUPABASE_SERVICE_ROLE_K
 globalThis.Deno = { env: { get: k => env[k] }, serve: fn => { handler = fn; } };
 
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "email-import-"));
-const src = fs.readFileSync(path.join(fnDir, "index.ts"), "utf8")
+const src = fs.readFileSync(path.join(fnDir, "net.ts"), "utf8")
   .replace(/import \{ createClient \} from "https:[^"]+";/, "const createClient: any = (globalThis as any).__createClient;");
-fs.writeFileSync(path.join(tmp, "index.ts"), src);
+fs.writeFileSync(path.join(tmp, "net.ts"), src);
+fs.copyFileSync(process.env.INBOUND_INDEX || path.join(fnDir, "index.ts"), path.join(tmp, "index.ts"));
 fs.copyFileSync(path.join(fnDir, "bank-feed-email.ts"), path.join(tmp, "bank-feed-email.ts"));
 await import(pathToFileURL(path.join(tmp, "index.ts")).href);
 fs.rmSync(tmp, { recursive: true });
