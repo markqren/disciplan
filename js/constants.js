@@ -157,6 +157,19 @@ wells_fargo:{detect:hd=>hd.includes("DESCRIPTION")&&hd.includes("AMOUNT")&&hd.in
     // Any other inflow defaults to income (correct sign); outflows fall through to expense.
     if(rawAmt>0)return{_income:true};
     return null;
+  }},
+// Schwab Investor Checking. Bank feed only (no CSV layout, so detect never matches):
+// a debit/ATM account. Withdrawals fall through to the AI expense path, the month-end
+// ATM fee rebate is a financial credit (the feed links it to the month's largest
+// withdrawal), interest is income, and moves between Schwab accounts are skipped.
+schwab:{detect:()=>false,columns:{date:"Date",description:"Description",amount:"Amount",bankCategory:"_none_",type:"_none_"},transformAmount:a=>Math.abs(a),skipTypes:[],currency:"USD",isCheckingAccount:true,
+  classifyRow:(row,rawAmt)=>{
+    const d=(row.Description||"").toUpperCase();
+    if(/FUNDS\s+TRANSFER\s+(FROM|TO)\s+BROKERAGE/.test(d))return{_skip:"Transfer between Schwab accounts"};
+    if(/ATM\s+(FEE\s+)?REBATE/.test(d))return{_income:true,_category:"financial",_desc:"Schwab ATM Fee Rebate"};
+    if(/INTEREST\s+PAID/.test(d))return{_income:true,_desc:"Schwab Interest Paid"};
+    if(rawAmt>0)return{_income:true};
+    return null;
   }}};
 // employerMatch maps the employer name Claude reads off an unrecognized stub to a
 // profile; an employer that matches none is blocked until a profile is added here.
