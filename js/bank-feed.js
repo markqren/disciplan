@@ -100,23 +100,24 @@ function applyBankFeedHints(candidates,tagNames,linkInfo){
     if(hn.confidence==="high"){
       if(hn.category_id&&CATS_LIST.some(x=>x.id===hn.category_id)&&hn.category_id!==c.category_id){
         c.category_id=hn.category_id;
-        c.service_start=getDefStart(c.category_id,c.date)||c.date;
-        c.service_end=getDefEnd(c.category_id,c.service_start)||c.service_start;
+        setDefaultPeriod(c);
       }
       if(hn.description)c.description=hn.description;
       if(hn.category_id)c.ai_confidence="high";
     }
     const sp=hn.service_period;
-    if(sp&&/^\d{4}-\d{2}-\d{2}$/.test(sp.start||"")&&/^\d{4}-\d{2}-\d{2}$/.test(sp.end||"")&&sp.end>=sp.start){
-      c.service_start=sp.start;c.service_end=sp.end;
-    }
-    c.service_days=daysInclusive(c.service_start,c.service_end);
-    c.daily_cost=Math.round(c.amount_usd/c.service_days*1e6)/1e6;
     const t=String(hn.tag||"").toLowerCase().trim();
     if(t&&(tagNames.has(t)||hn.tag_meta)&&!parseTags((c.tag||"").toLowerCase()).includes(t)){
       c.tag=fmtTags(parseTags(c.tag).concat(t));
       if(!tagNames.has(t))c._tagMeta=Object.assign({},hn.tag_meta,{name:t});
     }
+    // A better description or the trip tag can say what a utility charge covers.
+    if(c.category_id==="utilities")setDefaultPeriod(c);
+    if(sp&&/^\d{4}-\d{2}-\d{2}$/.test(sp.start||"")&&/^\d{4}-\d{2}-\d{2}$/.test(sp.end||"")&&sp.end>=sp.start){
+      c.service_start=sp.start;c.service_end=sp.end;
+    }
+    c.service_days=daysInclusive(c.service_start,c.service_end);
+    c.daily_cost=Math.round(c.amount_usd/c.service_days*1e6)/1e6;
     const lid=hn.link&&Number(hn.link.txn_id);
     if(lid&&linkInfo&&linkInfo[lid]){
       c._linkToTransactionId=lid;
@@ -233,7 +234,7 @@ async function bankFeedAI(candidates,profile,onStatus){
   candidates.forEach((c,i)=>{
     if(!bankFeedNeedsAI(c))return;
     const ar=c._feedRow.ai_result;
-    if(ar&&ar.cat&&ar.hint_hash===bankFeedHintHash(c._hints))results.push({i,cat:ar.cat,conf:ar.conf,desc:ar.desc});
+    if(ar&&ar.cat&&ar.hint_hash===bankFeedHintHash(c._hints))results.push({i,cat:ar.cat,conf:ar.conf,desc:ar.desc,days:ar.days});
     else fresh.push(i);
   });
   if(fresh.length&&aiAvailable()){
@@ -247,7 +248,7 @@ async function bankFeedAI(candidates,profile,onStatus){
       results.push({...r,i});
       const c=candidates[i];
       saves.push(sb(`bank_feed_txns?id=eq.${c._feedId}`,{method:"PATCH",headers:{"Prefer":"return=minimal"},
-        body:JSON.stringify({ai_result:{cat:r.cat,conf:r.conf,desc:r.desc,hint_hash:bankFeedHintHash(c._hints),model:getAIModel()}})}));
+        body:JSON.stringify({ai_result:{cat:r.cat,conf:r.conf,desc:r.desc,days:r.days,hint_hash:bankFeedHintHash(c._hints),model:getAIModel()}})}));
     }
     Promise.allSettled(saves).then(s=>{const bad=s.filter(x=>x.status==="rejected");if(bad.length)console.warn("bank feed ai_result save failed:",bad[0].reason)});
   }
@@ -308,6 +309,8 @@ async function buildBankFeedReview(acct,bulkTag,onStatus){
     linkIds.length?sb(`transactions?id=in.(${linkIds.join(",")})&select=id,transaction_group_id`).catch(()=>[]):Promise.resolve([])
   ]);
   const linkInfo={};(links||[]).forEach(l=>{linkInfo[l.id]=l});
+  rememberTagWindows(tagRows);
+  candidates.forEach(c=>{if(c.category_id==="utilities"&&c.tag&&c._status!=="skipped"&&!c._isTransfer&&!c._isCCPayment)setDefaultPeriod(c)});
   suggestBankFeedTrips(candidates,tagRows,writeOwner());
   applyBankFeedHints(candidates,new Set((tagRows||[]).map(t=>String(t.name).toLowerCase())),linkInfo);
   linkBankFeedRebates(candidates);

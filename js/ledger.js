@@ -60,20 +60,21 @@ function openLedgerEditModal(txn,onSaved){
   mFxRow.append(mField("FX Rate (→ USD)",mFx));
 
   const mCat=h("select",{class:"inp",onChange:()=>{
-    if(!seManual){mSs.value=getDefStart(mCat.value,txn.date)||mSs.value;mSe.value=getDefEnd(mCat.value,mSs.value)||mSs.value;updateHint()}
+    if(!seManual){mSs.value=getDefStart(mCat.value,txn.date,...svcArgs())||mSs.value;mSe.value=getDefEnd(mCat.value,mSs.value,...svcArgs())||mSs.value;updateHint()}
     updatePreview();
   }});
   CATS_LIST.forEach(cat=>{const o=h("option",{value:cat.id},cat.l);if(cat.id===txn.category_id)o.selected=true;mCat.append(o)});
 
   const mSs=h("input",{class:"inp",type:"date",value:txn.service_start,onInput:()=>{
-    if(!seManual){mSe.value=getDefEnd(mCat.value,mSs.value)||mSs.value}
+    if(!seManual){mSe.value=getDefEnd(mCat.value,mSs.value,...svcArgs())||mSs.value}
     updatePreview();
   }});
   const mSe=h("input",{class:"inp",type:"date",value:txn.service_end,onInput:()=>{
     seManual=true;mSe.style.borderColor="rgba(242,204,143,0.3)";updatePreview();
   }});
   const hintSpan=h("span",{style:{color:"rgba(129,178,154,0.6)",textTransform:"none",letterSpacing:"0",fontWeight:"400",fontSize:"10px"}});
-  function updateHint(){const r=ACCRUAL_D[mCat.value];hintSpan.textContent=!seManual&&r?(r==="month"?"(Auto: full month)":`(Auto: ${r} days)`):""}
+  function updateHint(){hintSpan.textContent=seManual?"":autoPeriodLabel(mCat.value,mSs.value,...svcArgs())}
+  function svcArgs(){return[[txn.bank_description,mDesc.value].filter(Boolean).join(" | "),{trip:tripWindow(txnTags(txn)),amount:txn.amount_usd,sub:!!txn.is_subscription}]}
   updateHint();
   const seLbl=h("label",{class:"lbl"});seLbl.append("Service End ");seLbl.append(hintSpan);
   const seField=h("div");seField.append(seLbl);seField.append(mSe);
@@ -793,7 +794,7 @@ async function renderLedger(el){
   const fS="background:rgba(255,255,255,0.04);border:1px solid rgba(255,255,255,0.08);border-radius:6px;padding:6px 10px;color:#e8e8e4;font-size:11px;font-family:var(--sans);outline:none";
   // Cache tags for cross-tab navigation + filter dropdown
   const tagMap={};let tagNames=[];
-  const tagFetch=sb("tags?order=start_date.desc").then(rows=>{for(const r of rows){tagMap[r.name]=r};tagNames=rows.map(r=>r.name)});
+  const tagFetch=sb("tags?order=start_date.desc").then(rows=>{rememberTagWindows(rows);for(const r of rows){tagMap[r.name]=r};tagNames=rows.map(r=>r.name)});
   // Cache the viewer's accounts so the payment-type filter only lists payment
   // types they actually hold (scoped to the active owner/household view).
   let acctLabels=[];

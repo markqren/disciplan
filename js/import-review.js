@@ -417,10 +417,7 @@ function renderReviewTable(container,candidates){
         if(to){c._isTransfer=true;c._transferTo=to;c._transferRaw=-(parseFloat(c.amount_usd)||0);c.service_start=c.service_end=c.date}
       }
       if(c.category_id!=="financial"){c._isTransfer=false;delete c._transferTo;delete c._transferRaw}
-      c.service_start=c._isTransfer?c.date:getDefStart(c.category_id,c.date)||c.date;
-      c.service_end=c._isTransfer?c.date:getDefEnd(c.category_id,c.service_start)||c.service_start;
-      c.service_days=daysInclusive(c.service_start,c.service_end);
-      c.daily_cost=Math.round(c.amount_usd/c.service_days*1e6)/1e6;
+      if(c._isTransfer){c.service_start=c.service_end=c.date;normalizeCandidateServicePeriod(c)}else setDefaultPeriod(c);
       propagateEdits(candidates,idx);
       scheduleReviewRerender(container,candidates);
     }});
@@ -467,13 +464,13 @@ function buildImportEditForm(candidates,idx,hooks){
   const mAmt=h("input",{class:"inp",type:"number",step:"0.01",inputmode:"decimal",value:c.amount_usd,onInput:updatePreview});
 
   const mCat=h("select",{class:"inp",onChange:()=>{
-    if(!seManual){mSs.value=getDefStart(mCat.value,mDate.value||c.date)||mSs.value;mSe.value=getDefEnd(mCat.value,mSs.value)||mSs.value;updateHint()}
+    if(!seManual){mSs.value=getDefStart(mCat.value,mDate.value||c.date,...svcArgs())||mSs.value;mSe.value=getDefEnd(mCat.value,mSs.value,...svcArgs())||mSs.value;updateHint()}
     updatePreview();syncXfer();
   }});
   CATS_LIST.forEach(cat=>{const o=h("option",{value:cat.id},cat.l);if(cat.id===c.category_id)o.selected=true;mCat.append(o)});
 
   const mSs=h("input",{class:"inp",type:"date",value:c.service_start,onInput:()=>{
-    if(!seManual){mSe.value=getDefEnd(mCat.value,mSs.value)||mSs.value}
+    if(!seManual){mSe.value=getDefEnd(mCat.value,mSs.value,...svcArgs())||mSs.value}
     updatePreview();
   }});
   const mSe=h("input",{class:"inp",type:"date",value:c.service_end,onInput:()=>{
@@ -482,7 +479,8 @@ function buildImportEditForm(candidates,idx,hooks){
   const seField=uiField("Service End",mSe);
   const hintSpan=h("span",{style:{color:"rgba(129,178,154,0.6)",textTransform:"none",letterSpacing:"0",fontWeight:"400",fontSize:"10px"}});
   seField.firstChild.append(" ",hintSpan);
-  function updateHint(){const r=ACCRUAL_D[mCat.value];hintSpan.textContent=!seManual&&r?(r==="month"?"(full month)":`(${r} days)`):""}
+  function updateHint(){hintSpan.textContent=seManual?"":autoPeriodLabel(mCat.value,mSs.value,...svcArgs())}
+  function svcArgs(){return[[c._rawDescription,mDesc.value].filter(Boolean).join(" | "),rowPeriodCtx(c)]}
   updateHint();
 
   const mPt=h("select",{class:"inp"});
@@ -1308,10 +1306,7 @@ function renderEmailReviewTable(container,candidates){
     catTd.append(h("span",{style:{display:"inline-block",width:"6px",height:"6px",borderRadius:"50%",marginRight:"4px",background:c.ai_confidence==="high"?"var(--g)":c.ai_confidence==="medium"?"var(--y)":"var(--r)"}}));
     const catSel=h("select",{style:{background:"rgba(255,255,255,0.04)",border:"1px solid rgba(255,255,255,0.08)",borderRadius:"5px",padding:"3px 6px",color:"#e8e8e4",fontSize:"11px",fontFamily:"var(--sans)",cursor:"pointer",outline:"none"},onChange:e=>{
       c.category_id=e.target.value;
-      c.service_start=getDefStart(c.category_id,c.date)||c.date;
-      c.service_end=getDefEnd(c.category_id,c.service_start)||c.service_start;
-      c.service_days=daysInclusive(c.service_start,c.service_end);
-      c.daily_cost=Math.round(c.amount_usd/c.service_days*1e6)/1e6;
+      setDefaultPeriod(c);
       renderEmailReviewTable(container,candidates);
     }});
     CATS_LIST.forEach(cat=>{const o=h("option",{value:cat.id},cat.l);if(cat.id===c.category_id)o.selected=true;catSel.append(o)});
@@ -1443,10 +1438,7 @@ function renderPayslipReviewTable(container,candidates,skippedPages){
       const catTd=h("td");
       const catSel=h("select",{style:{background:"rgba(255,255,255,0.04)",border:"1px solid rgba(255,255,255,0.08)",borderRadius:"5px",padding:"3px 6px",color:"#e8e8e4",fontSize:"11px",fontFamily:"var(--sans)",cursor:"pointer",outline:"none"},onChange:e=>{
         c.category_id=e.target.value;
-        c.service_start=getDefStart(c.category_id,c.date||c.service_start)||c.service_start;
-        c.service_end=getDefEnd(c.category_id,c.service_start)||c.service_end;
-        c.service_days=daysInclusive(c.service_start,c.service_end);
-        c.daily_cost=Math.round(c.amount_usd/c.service_days*1e6)/1e6;
+        setDefaultPeriod(c,c.date||c.service_start);
         renderPayslipReviewTable(container,candidates,skippedPages);
       }});
       CATS_LIST.forEach(cat=>{const o=h("option",{value:cat.id},cat.l);if(cat.id===c.category_id)o.selected=true;catSel.append(o)});
@@ -1502,20 +1494,21 @@ function openEmailEditModal(candidates,idx,reviewContainer){
   const mAmt=h("input",{class:"inp",type:"number",step:"0.01",value:c.amount_usd,onInput:emUpdatePreview});
 
   const mCat=h("select",{class:"inp",onChange:()=>{
-    if(!seManual){mSs.value=getDefStart(mCat.value,c.date)||mSs.value;mSe.value=getDefEnd(mCat.value,mSs.value)||mSs.value;emUpdateHint()}
+    if(!seManual){mSs.value=getDefStart(mCat.value,c.date,...svcArgs())||mSs.value;mSe.value=getDefEnd(mCat.value,mSs.value,...svcArgs())||mSs.value;emUpdateHint()}
     emUpdatePreview();
   }});
   CATS_LIST.forEach(cat=>{const o=h("option",{value:cat.id},cat.l);if(cat.id===c.category_id)o.selected=true;mCat.append(o)});
 
   const mSs=h("input",{class:"inp",type:"date",value:c.service_start,onInput:()=>{
-    if(!seManual){mSe.value=getDefEnd(mCat.value,mSs.value)||mSs.value}
+    if(!seManual){mSe.value=getDefEnd(mCat.value,mSs.value,...svcArgs())||mSs.value}
     emUpdatePreview();
   }});
   const mSe=h("input",{class:"inp",type:"date",value:c.service_end,onInput:()=>{
     seManual=true;mSe.style.borderColor="rgba(242,204,143,0.3)";syncServiceStartToEnd(mSs,mSe);emUpdatePreview();
   }});
   const emHintSpan=h("span",{style:{color:"rgba(129,178,154,0.6)",textTransform:"none",letterSpacing:"0",fontWeight:"400",fontSize:"10px"}});
-  function emUpdateHint(){const r=ACCRUAL_D[mCat.value];emHintSpan.textContent=!seManual&&r?(r==="month"?"(Auto: full month)":`(Auto: ${r} days)`):""}
+  function emUpdateHint(){emHintSpan.textContent=seManual?"":autoPeriodLabel(mCat.value,mSs.value,...svcArgs())}
+  function svcArgs(){return[[c._rawDescription,mDesc.value].filter(Boolean).join(" | "),rowPeriodCtx(c)]}
   emUpdateHint();
   const emSeLbl=h("label",{class:"lbl"});emSeLbl.append("Service End ");emSeLbl.append(emHintSpan);
   const emSeField=h("div");emSeField.append(emSeLbl);emSeField.append(mSe);
@@ -1678,20 +1671,21 @@ function openPayslipEditModal(candidates,idx,reviewContainer,skippedPages){
   const mAmt=h("input",{class:"inp",type:"number",step:"0.01",value:c.amount_usd,onInput:psUpdatePreview});
 
   const mCat=h("select",{class:"inp",onChange:()=>{
-    if(!seManual){mSs.value=getDefStart(mCat.value,c.date||c.service_start)||mSs.value;mSe.value=getDefEnd(mCat.value,mSs.value)||mSs.value;psUpdateHint()}
+    if(!seManual){mSs.value=getDefStart(mCat.value,c.date||c.service_start,...svcArgs())||mSs.value;mSe.value=getDefEnd(mCat.value,mSs.value,...svcArgs())||mSs.value;psUpdateHint()}
     psUpdatePreview();
   }});
   CATS_LIST.forEach(cat=>{const o=h("option",{value:cat.id},cat.l);if(cat.id===c.category_id)o.selected=true;mCat.append(o)});
 
   const mSs=h("input",{class:"inp",type:"date",value:c.service_start,onInput:()=>{
-    if(!seManual){mSe.value=getDefEnd(mCat.value,mSs.value)||mSs.value}
+    if(!seManual){mSe.value=getDefEnd(mCat.value,mSs.value,...svcArgs())||mSs.value}
     psUpdatePreview();
   }});
   const mSe=h("input",{class:"inp",type:"date",value:c.service_end,onInput:()=>{
     seManual=true;mSe.style.borderColor="rgba(242,204,143,0.3)";syncServiceStartToEnd(mSs,mSe);psUpdatePreview();
   }});
   const psHintSpan=h("span",{style:{color:"rgba(129,178,154,0.6)",textTransform:"none",letterSpacing:"0",fontWeight:"400",fontSize:"10px"}});
-  function psUpdateHint(){const r=ACCRUAL_D[mCat.value];psHintSpan.textContent=!seManual&&r?(r==="month"?"(Auto: full month)":`(Auto: ${r} days)`):""}
+  function psUpdateHint(){psHintSpan.textContent=seManual?"":autoPeriodLabel(mCat.value,mSs.value,...svcArgs())}
+  function svcArgs(){return[[c._rawDescription,mDesc.value].filter(Boolean).join(" | "),rowPeriodCtx(c)]}
   psUpdateHint();
   const psSeLbl=h("label",{class:"lbl"});psSeLbl.append("Service End ");psSeLbl.append(psHintSpan);
   const psSeField=h("div");psSeField.append(psSeLbl);psSeField.append(mSe);
