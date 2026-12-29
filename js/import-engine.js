@@ -359,10 +359,7 @@ function applyAIResults(candidates,aiResults,detectedSubs){
       if(c._isCCPayment||c._isRent||c._isTransfer)continue;
       if(!c.category_id)c.category_id=fallbackCatMap(c._bankCategory);
       if(!c.ai_confidence)c.ai_confidence="low";
-      c.service_start=getDefStart(c.category_id,c.date)||c.date;
-      c.service_end=getDefEnd(c.category_id,c.service_start)||c.service_start;
-      c.service_days=daysInclusive(c.service_start,c.service_end);
-      c.daily_cost=Math.round(c.amount_usd/c.service_days*1e6)/1e6;
+      setDefaultPeriod(c);
     }
     promoteMoneyFlows(candidates);
     return;
@@ -373,12 +370,9 @@ function applyAIResults(candidates,aiResults,detectedSubs){
     if(c._status==="skipped")continue;
     if(c._isCCPayment||c._isRent||c._isTransfer)continue;
     const ai=byIdx[i];
-    if(ai){c.category_id=ai.cat;c.ai_confidence=ai.conf;c.description=ai.desc;c._aiOriginal={cat:ai.cat,conf:ai.conf,desc:ai.desc}}
+    if(ai){c.category_id=ai.cat;c.ai_confidence=ai.conf;c.description=ai.desc;c._aiOriginal={cat:ai.cat,conf:ai.conf,desc:ai.desc};c._svcDays=Number(ai.days)||null}
     else{if(!c.category_id)c.category_id=fallbackCatMap(c._bankCategory);if(!c.ai_confidence)c.ai_confidence="low"}
-    c.service_start=getDefStart(c.category_id,c.date)||c.date;
-    c.service_end=getDefEnd(c.category_id,c.service_start)||c.service_start;
-    c.service_days=daysInclusive(c.service_start,c.service_end);
-    c.daily_cost=Math.round(c.amount_usd/c.service_days*1e6)/1e6;
+    setDefaultPeriod(c);
     // The AI often copies a stale month from the few-shot examples; force any
     // trailing "(Month YYYY)"/"- Month YYYY" to match the service month.
     if(c.description)c.description=fixMonthSuffix(c.description,c.service_start);
@@ -412,10 +406,7 @@ function propagateEdits(candidates,editedIndex){
     if(normalizeMerchant(c._rawDescription)===key){
       c.description=edited.description;
       c.category_id=edited.category_id;
-      c.service_start=getDefStart(c.category_id,c.date)||c.date;
-      c.service_end=getDefEnd(c.category_id,c.service_start)||c.service_start;
-      c.service_days=daysInclusive(c.service_start,c.service_end);
-      c.daily_cost=Math.round(c.amount_usd/c.service_days*1e6)/1e6;
+      setDefaultPeriod(c);
     }
   }
 }

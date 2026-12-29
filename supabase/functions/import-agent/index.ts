@@ -50,7 +50,7 @@ HOW TO DECIDE
 - Categories (use these ids): ${CATEGORIES.join(", ")}. A reimbursement or cashback takes the category of the purchase it pays back once you link it. Cashback with no purchase found is "income".
 - Link: when the item pays back or belongs to an existing ledger row, give that row's id in link_transaction_id. Match on merchant, person or memo before amount: a reimbursement is often one share of a larger bill, and an order total in an email is before tax. Prefer the original card or cash charge over a Splitwise copy of it. Never link to a card bill payment, a transfer or a payout. An account named in the note ("on Chase Sapphire") says which card paid. It is not the merchant. If the purchase is not in the ledger yet, leave the link empty and say so in reasons. Do not link on a guess.
 - Tags: use a tag when the note names it. If the note's tag is not listed but a listed tag is plainly the same trip, use the listed one. Without a note, tag only a purchase made on a listed trip or event, for that trip, on a date inside its window. Never tag a credit (cashback, reimbursement, refund) from its date alone, and never invent a tag. Recurring and long-running tags are for items that are plainly that kind of thing.
-- Service period: the days the cost covers. Give a period only when the note or the item states one (a stay, a trip, a season, a billing month). Otherwise give the date alone: the usual period for the category, and the period of a linked row, are filled in for you.
+- Service period: the days the cost covers. Give a period only when the note or the item states one (a stay, a trip, a season, a billing month, an eSIM for a trip). Otherwise give the date alone: the usual period for the category, and the period of a linked row, are filled in for you.
 - is_subscription: true only for a recurring charge.
 
 LOOKUPS
@@ -123,6 +123,7 @@ const TOOLS = [
         tags: { type: "array", items: { type: "string" } },
         service_start: { type: "string" },
         service_end: { type: "string" },
+        single_day: { type: "boolean", description: "Utilities only: true when the charge is just for that day, not a bill. In-flight or day Wi-Fi, a locker, postage, a locksmith." },
         is_subscription: { type: "boolean" },
         link_transaction_id: { type: ["integer", "null"] },
         basis: { type: "string", enum: ["note", "history", "rule", "linked_row", "email", "guess"] },
@@ -524,7 +525,8 @@ export function applyGuards(raw: any, ctx: Pick<Ctx, "item" | "seen" | "explicit
   if (credit && linked && isISO(linked.service_start) && isISO(linked.service_end)) {
     p.service_start = linked.service_start; p.service_end = linked.service_end;
   } else if (oneDay && p.date) {
-    const usual = usualPeriod(p.category_id, p.service_start || p.date);
+    // A utility is a month only when it is a bill; the agent says when it is not.
+    const usual = p.category_id === "utilities" && raw?.single_day === true && !p.is_subscription ? null : usualPeriod(p.category_id, p.service_start || p.date);
     if (usual) [p.service_start, p.service_end] = usual;
   }
 

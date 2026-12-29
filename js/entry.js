@@ -16,17 +16,21 @@ function renderEntry(el,opts){
   function field(lbl,input,opts){return uiField(lbl,input,opts)}
 
   const dateInp=h("input",{class:"inp",type:"date",value:f.date,onInput:e=>{f.date=e.target.value}});
-  const descInp=h("input",{class:"inp",type:"text",placeholder:"e.g., Whole Foods groceries",onInput:e=>{f.desc=e.target.value}});
+  const descInp=h("input",{class:"inp",type:"text",placeholder:"e.g., Whole Foods groceries",onInput:e=>{
+    f.desc=e.target.value;
+    // What is typed can say a utility charge is not a monthly bill.
+    if(!f.seManual&&f.cat==="utilities"){f.ss=getDefStart(f.cat,f.date,...svcArgs())||f.date;ssInp.value=f.ss;f.se=getDefEnd(f.cat,f.ss,...svcArgs())||f.ss;seInp.value=f.se;updateHint()}
+  }});
   attachDescriptionSuggestions(descInp,{onChoose:row=>{
     f.desc=row.description;
     if(row.category_id&&[...catSel.options].some(o=>o.value===row.category_id)){
       f.cat=row.category_id;catSel.value=row.category_id;
-      if(!f.seManual){f.ss=getDefStart(f.cat,f.date)||f.date;ssInp.value=f.ss;f.se=getDefEnd(f.cat,f.ss)||f.ss;seInp.value=f.se;updateHint()}
+      if(!f.seManual){f.ss=getDefStart(f.cat,f.date,...svcArgs())||f.date;ssInp.value=f.ss;f.se=getDefEnd(f.cat,f.ss,...svcArgs())||f.ss;seInp.value=f.se;updateHint()}
       updateXferVisibility();
     }
   }});
 
-  const catSel=h("select",{class:"inp",onChange:e=>{f.cat=e.target.value;if(!f.seManual){f.ss=getDefStart(f.cat,f.date)||f.date;ssInp.value=f.ss;f.se=getDefEnd(f.cat,f.ss)||f.ss;seInp.value=f.se;updateHint()}updateXferVisibility()}});
+  const catSel=h("select",{class:"inp",onChange:e=>{f.cat=e.target.value;if(!f.seManual){f.ss=getDefStart(f.cat,f.date,...svcArgs())||f.date;ssInp.value=f.ss;f.se=getDefEnd(f.cat,f.ss,...svcArgs())||f.ss;seInp.value=f.se;updateHint()}updateXferVisibility()}});
   CATS_LIST.forEach(c=>{const o=h("option",{value:c.id},c.l);if(c.id==="groceries")o.selected=true;catSel.append(o)});
 
   const amtInp=h("input",{class:"inp"+(isMobile()?" inp-amt-lg":""),type:"number",step:"0.01",inputMode:"decimal",placeholder:"0.00",onInput:e=>{f.amt=e.target.value;updatePreview()}});
@@ -39,10 +43,11 @@ function renderEntry(el,opts){
   }});
   CURS.forEach(c=>curSel.append(h("option",{value:c},c)));
 
-  const ssInp=h("input",{class:"inp",type:"date",value:f.ss,onInput:e=>{f.ss=e.target.value;if(!f.seManual){f.se=getDefEnd(f.cat,f.ss)||f.ss;seInp.value=f.se}updatePreview()}});
+  const ssInp=h("input",{class:"inp",type:"date",value:f.ss,onInput:e=>{f.ss=e.target.value;if(!f.seManual){f.se=getDefEnd(f.cat,f.ss,...svcArgs())||f.ss;seInp.value=f.se}updatePreview()}});
   const seInp=h("input",{class:"inp",type:"date",value:f.se,onInput:e=>{f.se=e.target.value;f.seManual=true;seInp.style.borderColor="rgba(242,204,143,0.3)";updatePreview()}});
   const hintSpan=h("span",{style:{color:"rgba(129,178,154,0.6)",textTransform:"none",letterSpacing:"0",fontWeight:"400",fontSize:"10px"}});
-  function updateHint(){const r=ACCRUAL_D[f.cat];hintSpan.textContent=!f.seManual&&r?(r==="month"?"(Auto: full month)":`(Auto: ${r} days)`):""}
+  function updateHint(){hintSpan.textContent=f.seManual?"":autoPeriodLabel(f.cat,f.ss,...svcArgs())}
+  function svcArgs(){return[f.desc,{trip:tripWindow(f.tag),amount:f.amt}]}
   updateHint();
   const seLbl=h("label",{class:"lbl"});seLbl.append("Service End ");seLbl.append(hintSpan);
 
@@ -199,7 +204,7 @@ function renderEntry(el,opts){
   moreInner.append(toRow);
   function setCatFromChip(id){
     f.cat=id;catSel.value=id;
-    if(!f.seManual){f.ss=getDefStart(f.cat,f.date)||f.date;ssInp.value=f.ss;f.se=getDefEnd(f.cat,f.ss)||f.ss;seInp.value=f.se;updateHint()}
+    if(!f.seManual){f.ss=getDefStart(f.cat,f.date,...svcArgs())||f.date;ssInp.value=f.ss;f.se=getDefEnd(f.cat,f.ss,...svcArgs())||f.ss;seInp.value=f.se;updateHint()}
     updateXferVisibility();updatePreview();
     chipRow.querySelectorAll(".chip").forEach(c=>c.classList.toggle("on",c.dataset.cat===id));
   }
@@ -845,14 +850,15 @@ function renderSwPendingCard(row,container){
 
   // ── Service period (estimated default by category, editable) ──
   let svcManual=false;
-  const initSs=getDefStart(defaultCat,s.date)||s.date;
-  const initSe=getDefEnd(defaultCat,initSs)||initSs;
+  const initSs=getDefStart(defaultCat,s.date,s.description,{amount:s.amount_usd})||s.date;
+  const initSe=getDefEnd(defaultCat,initSs,s.description,{amount:s.amount_usd})||initSs;
   const ssInp=h("input",{class:"inp",type:"date",value:initSs,style:{fontSize:"11px",padding:"4px 8px",maxWidth:"150px"}});
   const seInp=h("input",{class:"inp",type:"date",value:initSe,style:{fontSize:"11px",padding:"4px 8px",maxWidth:"150px"}});
   const svcHint=h("span",{style:{fontSize:"10px",color:"rgba(255,255,255,0.3)"}});
-  function svcUpdateHint(){const r=ACCRUAL_D[catSel.value];svcHint.textContent=!svcManual&&!selectedMatch&&r?(r==="month"?"(auto: month)":`(auto: ${r}d)`):""}
-  function syncSvcFromCat(){if(svcManual)return;const ss=getDefStart(catSel.value,s.date)||s.date;ssInp.value=ss;seInp.value=getDefEnd(catSel.value,ss)||ss}
-  ssInp.addEventListener("input",()=>{if(!svcManual){seInp.value=getDefEnd(catSel.value,ssInp.value)||ssInp.value}});
+  function swArgs(){return[s.description,{trip:tripWindow(tagInp.value),amount:s.amount_usd}]}
+  function svcUpdateHint(){svcHint.textContent=svcManual||selectedMatch?"":autoPeriodLabel(catSel.value,ssInp.value,...swArgs()).toLowerCase()}
+  function syncSvcFromCat(){if(svcManual)return;const ss=getDefStart(catSel.value,s.date,...swArgs())||s.date;ssInp.value=ss;seInp.value=getDefEnd(catSel.value,ss,...swArgs())||ss}
+  ssInp.addEventListener("input",()=>{if(!svcManual){seInp.value=getDefEnd(catSel.value,ssInp.value,...swArgs())||ssInp.value}});
   seInp.addEventListener("change",()=>{svcManual=true;svcUpdateHint()});
   catSel.addEventListener("change",()=>{if(!selectedMatch)syncSvcFromCat();svcUpdateHint()});
   svcUpdateHint();
@@ -1013,7 +1019,7 @@ function swBuildRow(cand,categoryId,batchId,match,descOverride,tag,svc){
     ss=match.service_start||cand.date;se=match.service_end||match.service_start||cand.date;
   }else{
     // Default to the category's estimated accrual window (e.g. furniture = 2yr).
-    ss=getDefStart(cat,cand.date)||cand.date;se=getDefEnd(cat,ss)||ss;
+    ss=getDefStart(cat,cand.date,cand.description,{amount:cand.amount_usd})||cand.date;se=getDefEnd(cat,ss,cand.description,{amount:cand.amount_usd})||ss;
   }
   const days=daysInclusive(ss,se);
   const amt=Math.round((parseFloat(cand.amount_usd)||0)*100)/100;

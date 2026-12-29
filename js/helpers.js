@@ -20,8 +20,92 @@ function startOfWeek(d){const p=(d||"").split("-").map(Number);if(p.length!==3||
 function endOfWeek(d){return shiftDate(startOfWeek(d),6)}
 function overlapDays(aStart,aEnd,bStart,bEnd){const s=aStart>bStart?aStart:bStart,e=aEnd<bEnd?aEnd:bEnd;if(!s||!e||s>e)return 0;const a=s.split("-").map(Number),b=e.split("-").map(Number);return Math.round((Date.UTC(b[0],b[1]-1,b[2])-Date.UTC(a[0],a[1]-1,a[2]))/864e5)+1}
 function weekLabel(d){const p=(d||"").split("-").map(Number);return p.length===3&&!p.some(isNaN)?`${p[1]}/${p[2]}`:d}
-function getDefStart(cat,d){const r=ACCRUAL_D[cat];if(!r||!d)return d;if(r==="month")return startOfMonth(d);return d}
-function getDefEnd(cat,ss){const r=ACCRUAL_D[cat];if(!r||!ss)return ss;if(r==="month")return endOfMonth(ss);return addDays(ss,r)}
+// ---- Default service period ----
+// A category has a usual period (ACCRUAL_D). Utilities default to a month because most
+// are bills, but plenty are not: in-flight Wi-Fi, an eSIM for a trip, a locker, postage.
+// utilityPeriod reads what a charge covers from its text and context, and the month is
+// used only when nothing says otherwise.
+// ctx: {trip:{start,end} of its tag, days: the categorizer's reading, sub: a subscription, amount}.
+const UTIL_MON="jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec";
+const UTIL_RANGE=new RegExp(`\\b(${UTIL_MON})[a-z]*\\.?\\s+(\\d{1,2})(?:,?\\s*(20\\d\\d))?\\s*(?:-|\u2013|\u2014|to)\\s*(?:(${UTIL_MON})[a-z]*\\.?\\s+)?(\\d{1,2})(?!\\d)(?:,?\\s*(20\\d\\d))?`,"i");
+const UTIL_HOME=/pg&?e\b|pgande|astound|xfinity|comcast|at&t|\batt\b|verizon|t-mobile|tmobile|sonic\.net|spectrum|google fi|visible|mint mobile|\bbell\b|rogers|telus|\bwater\b|sewer|electric|\bgas (co|bill|company)|garbage|recology|insurance/i;
+const UTIL_INFLIGHT=/in-?\s?flight|on-?board|gogo\b|viasat|panasonic avionics|anuvu|intelsat|boingo/i;
+const UTIL_AIR_NET=/\b(united|delta|american|alaska|southwest|jetblue|hawaiian|air canada|westjet|tap|lufthansa|latam|aeromexico|qantas|ana|jal|emirates|cathay|singapore air\w*)\b.*\b(wi-?fi|internet)\b/i;
+const UTIL_ONE_DAY=/\bwi-?fi\b|hotspot|\bday pass\b|\blockers?\b|luggage storage|\b(ups|usps|fedex|dhl|canada post)\b|locksmith|keysmith|laundr|lavander|dry clean|wash (&|and) fold/i;
+const UTIL_ESIM=/\be-?sims?\b|airalo|saily|holafly|nomad esim|ubigi|travel ?pass/i;
+function utilityPeriod(text,date,ctx){
+  if(!date)return null;
+  ctx=ctx||{};
+  const t=String(text||""),span=n=>({start:date,end:addDays(date,n)});
+  // Dates written in the text.
+  const iso=t.match(/(20\d\d-\d\d-\d\d)\s*(?:-|\u2013|to)\s*(20\d\d-\d\d-\d\d)/);
+  if(iso&&iso[2]>=iso[1])return{start:iso[1],end:iso[2]};
+  const r=t.match(UTIL_RANGE);
+  if(r){
+    const mo=m=>UTIL_MON.split("|").indexOf(m.toLowerCase())+1,pad=n=>String(n).padStart(2,"0");
+    const m1=mo(r[1]),m2=r[4]?mo(r[4]):m1,d1=+r[2],d2=+r[5],y0=+date.slice(0,4);
+    if(d1>=1&&d1<=31&&d2>=1&&d2<=31){
+      const y=r[3]?+r[3]:r[6]?+r[6]-(m2<m1?1:0):[y0-1,y0,y0+1].map(v=>[Math.abs(Date.parse(`${v}-${pad(m1)}-01`)-Date.parse(date)),v]).sort((a,b)=>a[0]-b[0])[0][1];
+      const start=`${y}-${pad(m1)}-${pad(d1)}`,end=`${m2<m1?y+1:y}-${pad(m2)}-${pad(d2)}`;
+      if(end>=start&&daysInclusive(start,end)<=400)return{start,end};
+    }
+  }
+  // A length written in the text.
+  if(/\b(annual|yearly|1[- ]?year|12[- ]?months?|20\d\d\s*[-\u2013]\s*20\d\d)\b/i.test(t))return span(365);
+  if(ctx.sub||/\b(subscription|monthly|per month|membership)\b/i.test(t))return null;
+  const len=t.match(/\b(\d{1,3})\s*-?\s*(day|night|week|hour|hr)s?\b/i);
+  if(len&&+len[1]>0){
+    const u=len[2].toLowerCase(),n=+len[1];
+    return span(u==="week"?n*7:u==="hour"||u==="hr"?Math.ceil(n/24):n);
+  }
+  if(/\bweekly\b/i.test(t))return span(7);
+  // What it is.
+  if(UTIL_INFLIGHT.test(t)||UTIL_AIR_NET.test(t))return span(1);
+  if(/starlink/i.test(t)&&Math.abs(parseFloat(ctx.amount)||99)<15)return span(1);
+  if(UTIL_HOME.test(t))return null;
+  const trip=ctx.trip&&ctx.trip.start&&ctx.trip.end&&daysInclusive(ctx.trip.start,ctx.trip.end)<=45?ctx.trip:null;
+  if(UTIL_ESIM.test(t)){
+    if(trip&&date<=trip.end)return{start:date>trip.start?date:trip.start,end:trip.end};
+  }else if(UTIL_ONE_DAY.test(t))return span(1);
+  if(ctx.days>=1&&ctx.days<=400)return ctx.days>=28&&ctx.days<=31?null:span(Math.round(ctx.days));
+  if(trip&&!UTIL_ESIM.test(t))return span(1);// bought for a trip, and not a bill
+  return null;
+}
+// Tag windows seen so far (any tags fetch fills it), so a charge's trip dates are at hand.
+const TAG_WINDOWS={};
+function rememberTagWindows(rows){
+  (rows||[]).forEach(r=>{if(r&&r.name&&r.start_date&&r.end_date)TAG_WINDOWS[String(r.name).toLowerCase()]={start:r.start_date,end:r.end_date}});
+  return rows;
+}
+function tripWindow(tags){
+  const w=parseTags(tags).map(t=>TAG_WINDOWS[t.toLowerCase()]).filter(Boolean);
+  return w.sort((a,b)=>daysInclusive(a.start,a.end)-daysInclusive(b.start,b.end))[0]||null;
+}
+function getDefStart(cat,d,text,ctx){
+  const u=cat==="utilities"&&d&&utilityPeriod(text,d,ctx);if(u)return u.start;
+  const r=ACCRUAL_D[cat];if(!r||!d)return d;if(r==="month")return startOfMonth(d);return d}
+function getDefEnd(cat,ss,text,ctx){
+  const u=cat==="utilities"&&ss&&utilityPeriod(text,ss,ctx);if(u)return u.end;
+  const r=ACCRUAL_D[cat];if(!r||!ss)return ss;if(r==="month")return endOfMonth(ss);return addDays(ss,r)}
+// "(Auto: full month)" next to a service end field.
+function autoPeriodLabel(cat,ss,text,ctx){
+  const u=cat==="utilities"&&ss&&utilityPeriod(text,ss,ctx);
+  if(u){const n=daysInclusive(u.start,u.end);return `(Auto: ${n} day${n===1?"":"s"})`}
+  const r=ACCRUAL_D[cat];
+  return r?(r==="month"?"(Auto: full month)":`(Auto: ${r} days)`):"";
+}
+// The same for an import row, which knows its bank text, tag, subscription and AI reading.
+function rowPeriodText(c){return[c._rawDescription,c.description].filter(Boolean).join(" | ")}
+function rowPeriodCtx(c){
+  return{trip:tripWindow(c.tag),days:c._svcDays,amount:c.amount_usd,sub:!!(c.is_subscription||(typeof importSubOn==="function"&&importSubOn(c)))};
+}
+function setDefaultPeriod(c,date){
+  const d=date||c.date,t=rowPeriodText(c),x=rowPeriodCtx(c);
+  c.service_start=getDefStart(c.category_id,d,t,x)||d;
+  c.service_end=getDefEnd(c.category_id,c.service_start,t,x)||c.service_start;
+  c.service_days=daysInclusive(c.service_start,c.service_end);
+  if(c.amount_usd!=null)c.daily_cost=Math.round(c.amount_usd/c.service_days*1e6)/1e6;
+}
 function getQuarterlyVestingPeriod(d){const dt=new Date(d+"T00:00:00"),y=dt.getFullYear(),m=dt.getMonth();if(m<3)return{start:`${y}-01-01`,end:`${y}-03-31`};if(m<6)return{start:`${y}-04-01`,end:`${y}-06-30`};if(m<9)return{start:`${y}-07-01`,end:`${y}-09-30`};return{start:`${y}-10-01`,end:`${y}-12-31`}}
 function convertMMDDYYYY(s){const p=s.split("/");return`${p[2]}-${p[0].padStart(2,"0")}-${p[1].padStart(2,"0")}`}
 const MONTH_NAMES=["January","February","March","April","May","June","July","August","September","October","November","December"];
@@ -262,8 +346,9 @@ async function ensureTagsExist(tags,meta){for(const t of parseTags(tags))await e
 let _tagCatalogPromise=null;
 function invalidateTagCatalog(){_tagCatalogPromise=null}
 function tagCatalog(){
-  if(!_tagCatalogPromise)_tagCatalogPromise=sb("tags?select=name,start_date&order=start_date.desc.nullslast")
+  if(!_tagCatalogPromise)_tagCatalogPromise=sb("tags?select=name,start_date,end_date&order=start_date.desc.nullslast")
     .then(rows=>{
+      rememberTagWindows(rows);
       const seen=new Set();
       return(rows||[]).filter(t=>{
         const key=(t.name||"").trim().toLowerCase();

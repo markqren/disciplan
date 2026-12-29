@@ -129,7 +129,8 @@ Key patterns:
 - Prefix with "Restaurant - " for dining. Prefix with "Groceries - " for grocery stores.
 - Prefix with "Flight - " or "United Flights - " for airline charges, include route if identifiable.
 - Prefix with "Amazon - " for Amazon purchases; add context from description if possible.
-- For subscriptions, utilities, gym memberships, and any monthly recurring charge, append the month/year in parentheses: "Claude AI Subscription (Feb 2026)", "Trainability Gym (Jan 2026)", "PG&E Electric (Mar 2026)", "Xfinity Internet (Mar 2026)". Derive the month from the transaction date.
+- For subscriptions, utilities, gym memberships, and any monthly recurring charge, append the month/year in parentheses: "Claude AI Subscription (Feb 2026)", "Trainability Gym (Jan 2026)", "PG&E Electric (Mar 2026)", "Xfinity Internet (Mar 2026)". Derive the month from the transaction date. A one-off charge (in-flight Wi-Fi, an eSIM, a locker, postage) gets no month.
+- "days", for utilities only: how many days the charge covers when it is clearly not a monthly bill, e.g. 1 for Wi-Fi bought for a flight or a day, a locker, postage or a locksmith, 7 for a weekly pass, 365 for an annual plan. Leave "days" out for ordinary monthly bills and subscriptions, and whenever you are unsure.
 - Strip store numbers, transaction codes, prefixes like "SQ *", "TST*", "CLIP MX*", "TCB*"
 - Use Title Case for merchant names
 - Keep it concise but descriptive — the user should be able to remember what this was
@@ -161,7 +162,7 @@ Some transactions carry a "hint" from the user's own shopping and trip records. 
 `:""}The user message lists the transactions to categorize and clean.
 
 For each transaction, return a JSON array of objects:
-[{"i": <index>, "cat": "<category_id>", "conf": "high|medium|low", "desc": "<cleaned description>"}]
+[{"i": <index>, "cat": "<category_id>", "conf": "high|medium|low", "desc": "<cleaned description>", "days": <only for some utilities, see below>}]
 
 Rules:
 - "desc" must be a clean, human-readable description matching the style guide above
