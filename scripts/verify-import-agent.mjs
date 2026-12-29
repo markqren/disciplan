@@ -86,7 +86,7 @@ function reset() {
 }
 const queue = (ref_id, mode = "live", extra = {}) => { const r = { id: db.import_agent_runs.length + 1, ref_id, mode, status: "queued", source: "email", ...extra }; db.import_agent_runs.push(r); return r; };
 const poke = async (body = {}) => (await handler(new Request("http://x", { method: "POST", body: JSON.stringify(body) }))).json();
-const propose = (o) => use("propose", { is_transaction: true, kind: "cashback", date: "2026-11-30", description: "Rakuten - AliExpress", amount_usd: -1.24, category_id: "income", payment_type: "Rakuten", confidence: "high", reasons: "Matches your AliExpress order.", ...o });
+const propose = (o) => use("propose", { is_transaction: true, basis: "history", kind: "cashback", date: "2026-11-30", description: "Rakuten - AliExpress", amount_usd: -1.24, category_id: "income", payment_type: "Rakuten", confidence: "high", reasons: "Matches your AliExpress order.", ...o });
 const prompt = (i = 0) => requests[i].messages[0].content[0].text;
 
 let n = 0;
@@ -171,8 +171,9 @@ await test("a model that never proposes is an error, not a guess", async () => {
 });
 
 console.log("rules that stay in code");
-const guard = (raw, o = {}) => agent.applyGuards({ is_transaction: true, confidence: "high", reasons: "r", ...raw },
-  { item: P(1, o.item || {}), seen: new Map((o.seen || db.transactions).map(t => [t.id, t])), explicitLink: o.explicit || null, tagNames: new Set(o.tags || ["patagonia"]) });
+const guard = (raw, o = {}) => agent.applyGuards({ is_transaction: true, basis: "history", confidence: "high", reasons: "r", ...raw },
+  { item: P(1, o.item || {}), seen: new Map((o.seen || db.transactions).map(t => [t.id, t])), explicitLink: o.explicit || null,
+    tagNames: new Set(o.tags || ["patagonia", "cdmx26"]), noteTags: new Set(o.noteTags || []), nearTags: o.near || [] });
 await test("the email's amount is final", async () => {
   const p = guard({ amount_usd: -12.4 });
   assert.equal(p.amount_usd, -1.24); assert.match(p.notes[0], /Kept the email's amount \$-1\.24/); assert.equal(p.confidence, "medium");
@@ -192,12 +193,35 @@ await test("a link must be a row the agent was shown, and never a bill payment",
   assert.equal(p.link, null); assert.match(p.notes[0], /bill payment or transfer/);
 });
 await test("made-up categories, accounts and tags are dropped; known ones are kept", async () => {
-  const p = guard({ category_id: "pets", tags: ["Patagonia", "#patagonia", "holiday-fun"], payment_type: "Monzo" }, { item: { payment_type: null } });
+  const p = guard({ category_id: "pets", amount_usd: 20, tags: ["Patagonia", "#patagonia", "holiday-fun"], payment_type: "Monzo" }, { item: { payment_type: null, amount_usd: null, email_body_text: "Total $20.00" } });
   assert.equal(p.category_id, "other"); assert.deepEqual(p.tags, ["patagonia"]); assert.equal(p.payment_type, null); assert.equal(p.notes.length, 3);
   assert.equal(guard({ category_id: "accommodation", payment_type: "Monzo" }).payment_type, "Rakuten", "the parser's account is kept");
 });
+await test("a credit takes a tag only from the note, and a mistyped note tag maps to the real one", async () => {
+  assert.deepEqual(guard({ tags: ["patagonia"] }).tags, []);
+  assert.deepEqual(guard({ tags: ["patagonia"] }, { noteTags: ["patagonia"] }).tags, ["patagonia"]);
+  const p = guard({ tags: ["cdmx2026"] }, { noteTags: ["cdmx2026"], near: ["cdmx26"] });
+  assert.deepEqual(p.tags, ["cdmx26"]); assert.match(p.notes[0], /Used your tag "cdmx26"/); assert.equal(p.confidence, "high");
+  assert.deepEqual(guard({}, { noteTags: ["newtrip"] }).tags, ["newtrip"], "the note's tag is applied even if the agent forgot it");
+});
+await test("service period: the category's usual period, or the linked purchase's for a credit", async () => {
+  const spend = { item: { amount_usd: 80, payment_type: "Venmo" } };
+  assert.deepEqual([guard({ category_id: "furniture", date: "2026-07-07" }, spend)].map(p => [p.service_start, p.service_end])[0], ["2026-07-07", "2028-07-05"]);
+  assert.deepEqual([guard({ category_id: "utilities", date: "2026-02-10" }, spend)].map(p => [p.service_start, p.service_end])[0], ["2026-02-01", "2026-02-28"]);
+  assert.deepEqual([guard({ category_id: "health", date: "2026-10-03", service_start: "2026-10-03", service_end: "2026-11-29" }, spend)].map(p => [p.service_start, p.service_end])[0], ["2026-10-03", "2026-11-29"]);
+  const credit = guard({ kind: "cashback", link_transaction_id: 17236, date: "2026-12-01" });
+  assert.deepEqual([credit.service_start, credit.service_end, credit.category_id], ["2026-11-27", "2026-12-26", "other"]);
+});
+await test("confidence can't exceed what settled the category, and a guess never links", async () => {
+  assert.equal(guard({ basis: "email" }).confidence, "medium");
+  assert.equal(guard({ basis: "guess" }).confidence, "low");
+  assert.equal(guard({ basis: "made-up" }).confidence, "low");
+  const p = guard({ basis: "guess", link_transaction_id: 17236 });
+  assert.equal(p.link, null); assert.match(p.notes[0], /was guessing/);
+  assert.equal(guard({ confidence: "low", link_transaction_id: 17236 }).link, null);
+});
 await test("a question lowers confidence, and a bad service period falls back to one day", async () => {
-  const p = guard({ question: "Was this for the trip?", service_start: "2026-12-05", service_end: "2026-12-01" });
+  const p = guard({ category_id: "restaurant", question: "Was this for the trip?", service_start: "2026-12-05", service_end: "2026-12-01" });
   assert.equal(p.confidence, "medium"); assert.deepEqual([p.service_start, p.service_end], ["2026-12-05", "2026-12-05"]);
 });
 await test("a tag named in the note is allowed even when it is new", async () => {

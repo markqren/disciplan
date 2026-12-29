@@ -48,19 +48,18 @@ HOW TO DECIDE
 - Money leaving the household is a positive amount_usd. Money coming in (reimbursement, refund, cashback, income) is negative.
 - Descriptions: "Restaurant - Name", "Groceries - Name", "Venmo - Person" for money out to a person, "Reimbursed - What - FirstName" for money in from a person, "Rakuten - Store" for cashback. Short, title case, no order numbers.
 - Categories (use these ids): ${CATEGORIES.join(", ")}. A reimbursement or cashback takes the category of the purchase it pays back once you link it. Cashback with no purchase found is "income".
-- Link: when the item pays back or belongs to an existing ledger row, give that row's id in link_transaction_id. Match on merchant, person or memo before amount: a reimbursement is often one share of a larger bill, and an order total in an email is before tax. Prefer the original card or cash charge over a Splitwise copy of it. Never link to a card bill payment, a transfer or a payout. An account named in the note ("on Chase Sapphire") says which card paid. It is not the merchant. If the purchase is not in the ledger yet, leave the link empty and say so in reasons.
-- Tags: use a tag only when the note names it, or the item clearly belongs to a trip or event whose tag is listed in context for that date. Never invent a tag.
-- Service period: the days the cost covers. One day unless the note or the item spreads it (a month of a subscription, a hotel stay, a trip). A reimbursement or cashback takes the period of the row it links to.
+- Link: when the item pays back or belongs to an existing ledger row, give that row's id in link_transaction_id. Match on merchant, person or memo before amount: a reimbursement is often one share of a larger bill, and an order total in an email is before tax. Prefer the original card or cash charge over a Splitwise copy of it. Never link to a card bill payment, a transfer or a payout. An account named in the note ("on Chase Sapphire") says which card paid. It is not the merchant. If the purchase is not in the ledger yet, leave the link empty and say so in reasons. Do not link on a guess.
+- Tags: use a tag when the note names it. If the note's tag is not listed but a listed tag is plainly the same trip, use the listed one. Without a note, tag only a purchase made on a listed trip or event, for that trip, on a date inside its window. Never tag a credit (cashback, reimbursement, refund) from its date alone, and never invent a tag. Recurring and long-running tags are for items that are plainly that kind of thing.
+- Service period: the days the cost covers. Give a period only when the note or the item states one (a stay, a trip, a season, a billing month). Otherwise give the date alone: the usual period for the category, and the period of a linked row, are filled in for you.
 - is_subscription: true only for a recurring charge.
 
 LOOKUPS
 The context usually has what you need. Use a lookup only when a specific fact would change your proposal, such as a purchase that is not in the listed rows. You have at most ${MAX_LOOKUPS} lookups, and you may ask for several in one turn. Then call propose exactly once. Write nothing outside tool calls.
 
 CONFIDENCE AND QUESTIONS
-- high: the note or the member's history settles every field.
-- medium: a reasonable reading, with one field they should glance at.
-- low: you are guessing at the category, the link or what this is.
-- question: one short question, only when the answer would change the row and neither the note, the email nor the ledger has it. Leave it empty otherwise. Never ask what the amount is.
+- basis: what settled the category. "note" (the sender said), "history" (how they saved the same merchant or person before), "rule" (one of their rules), "linked_row" (the purchase you linked), "email" (your reading of the email alone), or "guess".
+- confidence: high when nothing in the row is a guess, medium when one field deserves a glance, low when you are unsure what this item is.
+- question: most items need none. Ask only when you cannot tell what the item is, or whether money came in or went out, and the answer would change the category or the link. Never ask about dates, periods, tags, amounts, or to confirm a reasonable reading: make the reading and say what you assumed in reasons.
 - reasons: at most two short sentences, plain words, written to the member ("Linked to your Nov 27 Chewy order: same store, order total matches before tax.").`;
 
 const TOOLS = [
@@ -126,11 +125,12 @@ const TOOLS = [
         service_end: { type: "string" },
         is_subscription: { type: "boolean" },
         link_transaction_id: { type: ["integer", "null"] },
+        basis: { type: "string", enum: ["note", "history", "rule", "linked_row", "email", "guess"] },
         confidence: { type: "string", enum: ["high", "medium", "low"] },
         reasons: { type: "string" },
         question: { type: "string" },
       },
-      required: ["is_transaction", "confidence", "reasons"],
+      required: ["is_transaction", "basis", "confidence", "reasons"],
     },
   },
 ];
@@ -194,7 +194,21 @@ interface Ctx {
   hideIds: number[];         // replay: the row this email became
   seen: Map<number, any>;    // every ledger row shown to the agent, so links can be checked
   explicitLink: any | null;  // a transaction id the sender's note named
-  tagNames: Set<string>;
+  tagNames: Set<string>;     // every tag of the household
+  noteTags: Set<string>;     // tags the sender's note names
+  nearTags: string[];        // tags whose window is around the item's date
+}
+
+// Usual service period by category. Same as ACCRUAL_D in js/constants.js.
+const ACCRUAL_DAYS: Record<string, number | "month"> = { groceries: 7, clothes: 365, tech: 730, furniture: 730, rent: "month", utilities: "month" };
+function usualPeriod(category: string, date: string): [string, string] | null {
+  const rule = ACCRUAL_DAYS[category];
+  if (!rule) return null;
+  if (rule === "month") {
+    const [y, m] = date.split("-").map(Number);
+    return [`${date.slice(0, 7)}-01`, new Date(Date.UTC(y, m, 0)).toISOString().slice(0, 10)];
+  }
+  return [date, shift(date, rule - 1)];
 }
 
 const LEDGER_COLS = "id,date,description,amount_usd,category_id,payment_type,tags,transaction_group_id,service_start,service_end";
@@ -246,13 +260,17 @@ async function searchWaiting(ctx: Ctx, input: any): Promise<string> {
   return lines.length ? lines.join("\n") : "Nothing waiting matches.";
 }
 
-async function tagsNear(ctx: Ctx, date: string | null, text?: string): Promise<string[]> {
+const tagLine = (t: any) => `${t.name} | ${t.start_date} to ${t.end_date} | ${t.tag_type || ""}` +
+  `${t.start_date && t.end_date && daysBetween(t.start_date, t.end_date) > 60 ? " | long-running" : ""}`;
+
+async function tagRowsNear(ctx: Ctx, date: string | null, text?: string): Promise<any[]> {
   let q = ctx.db.from("tags").select("name,start_date,end_date,tag_type").eq("household_id", HOUSEHOLD_ID);
   if (text) q = q.ilike("name", like(text));
   else if (date) q = q.lte("start_date", shift(date, 3)).gte("end_date", shift(date, -3));
   const { data } = await q.order("start_date", { ascending: false }).limit(15);
-  return (data || []).map((t: any) => `${t.name} | ${t.start_date} to ${t.end_date} | ${t.tag_type || ""}`);
+  return data || [];
 }
+const tagsNear = async (ctx: Ctx, date: string | null, text?: string) => (await tagRowsNear(ctx, date, text)).map(tagLine);
 
 async function savedLike(ctx: Ctx, text: string, source?: string): Promise<string[]> {
   const out: string[] = [];
@@ -330,20 +348,24 @@ async function buildContext(ctx: Ctx): Promise<string> {
     }
   }
 
-  const [tags, rules, saved, allTags] = await Promise.all([
-    isISO(base) ? tagsNear(ctx, base) : Promise.resolve([]),
+  const [near, rules, saved, allTags] = await Promise.all([
+    isISO(base) ? tagRowsNear(ctx, base) : Promise.resolve([]),
     ctx.db.from("ai_rules").select("rule_text").eq("is_active", true).eq("household_id", HOUSEHOLD_ID).order("created_at", { ascending: true }).limit(30),
     savedLike(ctx, blob, row.source),
-    ctx.db.from("tags").select("name").eq("household_id", HOUSEHOLD_ID).limit(1000),
+    ctx.db.from("tags").select("name,tag_type").eq("household_id", HOUSEHOLD_ID).limit(1000),
   ]);
+  const tags = near.map(tagLine);
+  ctx.nearTags = near.map((t: any) => String(t.name).toLowerCase());
   ctx.tagNames = new Set((allTags.data || []).map((t: any) => String(t.name).toLowerCase()));
-  for (const m of note.matchAll(/(?:#|\btags?:\s*)([\w-]+)/gi)) ctx.tagNames.add(m[1].toLowerCase());
+  for (const m of note.matchAll(/(?:#|\btags?:\s*)([\w-]+)/gi)) ctx.noteTags.add(m[1].toLowerCase());
+  const recurring = (allTags.data || []).filter((t: any) => t.tag_type === "recurring").map((t: any) => t.name);
 
   const ruleLines = [...new Set((rules.data || []).map((r: any) => String(r.rule_text).replace(/\s+/g, " ").slice(0, 300)))];
   return [
     "LEDGER ROWS THAT MAY RELATE (id | date | description | amount | category | account):",
     related.size ? [...related.values()].slice(0, 30).map(ledgerLine).join("\n") : "(none found)",
     "", "TAGS ACTIVE NEAR THE DATE (name | dates | type):", tags.length ? tags.join("\n") : "(none)",
+    "", "RECURRING TAGS:", recurring.length ? recurring.join(", ") : "(none)",
     "", "THE MEMBER'S RULES:", ruleLines.length ? ruleLines.map(r => "- " + r).join("\n") : "(none)",
     "", "HOW SIMILAR ITEMS WERE SAVED:", saved.length ? saved.map(s => "- " + s).join("\n") : "(no history)",
   ].join("\n");
@@ -386,13 +408,24 @@ export interface Proposal {
   service_end: string | null;
   is_subscription: boolean;
   link: { id: number; source: "explicit" | "agent"; description: string; date: string; amount_usd: number; category_id: string; payment_type: string; transaction_group_id: number | null } | null;
+  basis: string;    // what settled the category
   confidence: "high" | "medium" | "low";
   reasons: string;
   question: string;
   notes: string[];  // what the code changed, and why
 }
 
-export function applyGuards(raw: any, ctx: Pick<Ctx, "item" | "seen" | "explicitLink" | "tagNames">): Proposal {
+// "cdmx2026" in a note when the tag on that date is "cdmx26": the same tag, mistyped.
+function sameTagNear(name: string, near: string[]): string | null {
+  const prefix = (a: string, b: string) => { let i = 0; while (i < a.length && i < b.length && a[i] === b[i]) i++; return i; };
+  const close = near.filter(t => prefix(t, name) >= 4);
+  return close.length === 1 ? close[0] : null;
+}
+
+const BASIS_CAP: Record<string, "high" | "medium" | "low"> = { note: "high", history: "high", rule: "high", linked_row: "high", email: "medium", guess: "low" };
+const RANK = { low: 0, medium: 1, high: 2 };
+
+export function applyGuards(raw: any, ctx: Pick<Ctx, "item" | "seen" | "explicitLink" | "tagNames" | "noteTags" | "nearTags">): Proposal {
   const row = ctx.item, notes: string[] = [];
   const received = String(row.email_received_at || row.created_at || "").slice(0, 10);
   const p: Proposal = {
@@ -406,6 +439,7 @@ export function applyGuards(raw: any, ctx: Pick<Ctx, "item" | "seen" | "explicit
     tags: [], service_start: null, service_end: null,
     is_subscription: raw?.is_subscription === true,
     link: null,
+    basis: Object.hasOwn(BASIS_CAP, String(raw?.basis)) ? String(raw.basis) : "guess",
     confidence: ["high", "medium", "low"].includes(raw?.confidence) ? raw.confidence : "low",
     reasons: String(raw?.reasons || "").replace(/\s+/g, " ").trim().slice(0, 400),
     question: String(raw?.question || "").replace(/\s+/g, " ").trim().slice(0, 240),
@@ -442,11 +476,22 @@ export function applyGuards(raw: any, ctx: Pick<Ctx, "item" | "seen" | "explicit
   p.service_start = start;
   p.service_end = start && end && end >= start ? end : start;
 
-  for (const t of Array.isArray(raw?.tags) ? raw.tags : []) {
-    const name = String(t).toLowerCase().trim().replace(/^#/, "");
-    if (!name || p.tags.includes(name)) continue;
-    if (ctx.tagNames.has(name)) p.tags.push(name);
-    else notes.push(`Dropped the tag "${name}": it is not one of your tags and your note does not name it.`);
+  // Tags: one from the note always counts (mapped to the existing tag when it is that tag
+  // mistyped). Otherwise it must be an existing tag, and a credit takes none from its date alone.
+  const credit = p.amount_usd != null && p.amount_usd < 0;
+  const wanted = [...ctx.noteTags, ...(Array.isArray(raw?.tags) ? raw.tags : []).map((t: unknown) => String(t).toLowerCase().trim().replace(/^#/, ""))];
+  for (let name of wanted) {
+    if (!name) continue;
+    const fromNote = ctx.noteTags.has(name) || [...ctx.noteTags].some(n => sameTagNear(n, [name]) === name);
+    if (ctx.noteTags.has(name) && !ctx.tagNames.has(name)) {
+      const existing = sameTagNear(name, ctx.nearTags);
+      if (existing) { notes.push(`Used your tag "${existing}" for "${name}".`); name = existing; }
+    }
+    if (p.tags.includes(name)) continue;
+    if (fromNote) p.tags.push(name);
+    else if (!ctx.tagNames.has(name)) notes.push(`Dropped the tag "${name}": it is not one of your tags and your note does not name it.`);
+    else if (credit) notes.push(`Left off the tag "${name}": a credit takes a tag only from your note.`);
+    else p.tags.push(name);
   }
   p.tags = p.tags.slice(0, 3);
 
@@ -455,21 +500,37 @@ export function applyGuards(raw: any, ctx: Pick<Ctx, "item" | "seen" | "explicit
     id: Number(t.id), source, description: t.description, date: t.date, amount_usd: Number(t.amount_usd),
     category_id: t.category_id, payment_type: t.payment_type, transaction_group_id: t.transaction_group_id ?? null,
   });
-  const wanted = raw?.link_transaction_id == null ? null : Number(raw.link_transaction_id);
+  const linkId = raw?.link_transaction_id == null ? null : Number(raw.link_transaction_id);
+  let linked: any = null;
   if (ctx.explicitLink) {
-    if (wanted && wanted !== Number(ctx.explicitLink.id)) notes.push(`Linked to transaction ${ctx.explicitLink.id} from your note (the agent picked ${wanted}).`);
-    p.link = asLink(ctx.explicitLink, "explicit");
-  } else if (wanted) {
-    const t = ctx.seen.get(wanted);
-    if (!t) notes.push(`Dropped a link to transaction ${wanted}: the agent never looked it up.`);
+    if (linkId && linkId !== Number(ctx.explicitLink.id)) notes.push(`Linked to transaction ${ctx.explicitLink.id} from your note (the agent picked ${linkId}).`);
+    linked = ctx.explicitLink;
+    p.link = asLink(linked, "explicit");
+  } else if (linkId) {
+    const t = ctx.seen.get(linkId);
+    if (!t) notes.push(`Dropped a link to transaction ${linkId}: the agent never looked it up.`);
     else if (isAccountMovement(t)) notes.push(`Dropped a link to "${t.description}": a credit never pays back a bill payment or transfer.`);
-    else p.link = asLink(t, "agent");
+    else if (p.confidence === "low" || p.basis === "guess") notes.push(`Did not link to "${t.description}": the agent was guessing.`);
+    else { linked = t; p.link = asLink(t, "agent"); }
   }
-  if (p.link && p.amount_usd != null && p.amount_usd < 0 && ["reimbursement", "cashback", "refund"].includes(String(p.kind)) && p.link.category_id) {
+  if (p.link && credit && ["reimbursement", "cashback", "refund"].includes(String(p.kind)) && p.link.category_id) {
     p.category_id = p.link.category_id;
   }
 
-  if ((notes.length || p.question) && p.confidence === "high") p.confidence = "medium";
+  // Service period: a linked credit covers what its purchase covers. Otherwise a single
+  // day becomes the category's usual period, as the app does in review.
+  const oneDay = p.service_start === p.service_end;
+  if (credit && linked && isISO(linked.service_start) && isISO(linked.service_end)) {
+    p.service_start = linked.service_start; p.service_end = linked.service_end;
+  } else if (oneDay && p.date) {
+    const usual = usualPeriod(p.category_id, p.service_start || p.date);
+    if (usual) [p.service_start, p.service_end] = usual;
+  }
+
+  // Confidence: never higher than what settled the category allows, nor than a row the code had to correct.
+  if (RANK[BASIS_CAP[p.basis]] < RANK[p.confidence]) p.confidence = BASIS_CAP[p.basis];
+  const corrected = notes.some(n => !n.startsWith("Used your tag") && !n.startsWith("Left off the tag"));
+  if ((corrected || p.question) && p.confidence === "high") p.confidence = "medium";
   return p;
 }
 
@@ -632,7 +693,7 @@ async function work(db: any, run: any, model: string) {
     db, item: row,
     asOf: replay ? (row.email_received_at || row.created_at) : null,
     hideIds: replay && expected?.txn_id ? [expected.txn_id] : [],
-    seen: new Map(), explicitLink: null, tagNames: new Set(),
+    seen: new Map(), explicitLink: null, tagNames: new Set(), noteTags: new Set(), nearTags: [],
   };
   const out = await runAgent(ctx, model);
   if (!replay) await writeToPending(db, row, out.proposal, { id: run.id, model });
